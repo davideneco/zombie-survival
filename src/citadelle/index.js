@@ -18,6 +18,7 @@ import { createGround } from '../ground.js';
 import { makeSkyDome } from '../sky.js';
 import { makePerkMachine, makeAmmoStation, makeWallBuy, addPosts, makeMysteryBox, makePackAPunch, makeNvgStation, castShadowBiggest } from '../machines.js';
 import { buildCitadelleBasements } from './basements.js';
+import { createCitadelleMaterials, createStaticBatcher } from './materials.js';
 
 // =====================================================================
 //  Citadelle de Besançon (forteresse Vauban — données OSM + IGN BD TOPO)
@@ -264,39 +265,44 @@ export async function buildCitadelleWorld(scene, renderer) {
   const passages = preparePassages(data.passages || []);
   const { axisInside } = passages;
 
-  // ------------------------------------------------------------------ 3. Vauban Limestone Ramparts & Walls
-  const rampartMat = new THREE.MeshStandardMaterial({ color: 0xafa38d, roughness: 0.9, metalness: 0.04 });
-  const copingMat = new THREE.MeshStandardMaterial({ color: 0x8d826f, roughness: 0.85, metalness: 0.05 });
+  // ------------------------------------------------------------------ 3. Vauban Limestone PBR Ramparts, Battlements & Neon Archways
+  const mats = createCitadelleMaterials(renderer);
   const rampartGroup = new THREE.Group();
   rampartGroup.name = 'citadelle_ramparts';
   scene.add(rampartGroup);
+  const rampartBatch = createStaticBatcher();
 
-  const wallPos = [], wallNor = [], wallIdx = [];
-  const copePos = [], copeNor = [], copeIdx = [];
-  function pushBoxTo(pos, nor, idx, cx, cy, cz, w, h, d, ry) {
-    const g = new THREE.BoxGeometry(w, h, d);
-    g.rotateY(ry);
-    g.translate(cx, cy, cz);
-    const p = g.attributes.position.array, n = g.attributes.normal.array, ix = g.index.array;
-    const base = pos.length / 3;
-    for (let i = 0; i < p.length; i++) { pos.push(p[i]); nor.push(n[i]); }
-    for (let i = 0; i < ix.length; i++) idx.push(base + ix[i]);
-    g.dispose();
-  }
-
-  // Outer perimeter Vauban ramparts (citadelPoly — completely enclosed, 7.5 m tall)
+  // Outer perimeter Vauban ramparts (citadelPoly — completely enclosed, 7.5 m tall + crenelated merlons + neon bastion beacons)
   const RH = CONFIG.citadelle.rampartH || 7.5;
   for (let i = 0; i < citadelPoly.length; i++) {
     const [ax, az] = citadelPoly[i], [bx, bz] = citadelPoly[(i + 1) % citadelPoly.length];
-    const len = Math.hypot(bx - ax, bz - az);
+    const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz);
     if (len < 0.2) continue;
-    const ry = -Math.atan2(bz - az, bx - ax);
-    pushBoxTo(wallPos, wallNor, wallIdx, (ax + bx) / 2, RH / 2, (az + bz) / 2, len + 0.4, RH, 1.8, ry);
-    pushBoxTo(copePos, copeNor, copeIdx, (ax + bx) / 2, RH + 0.18, (az + bz) / 2, len + 0.5, 0.36, 2.05, ry);
+    const ry = -Math.atan2(dz, dx);
+    const mx = (ax + bx) / 2, mz = (az + bz) / 2;
+    rampartBatch.box(mats.rampart, mx, RH / 2, mz, len + 0.4, RH, 1.85, ry, 3.6);
+    // Stone base plinth + projecting Vauban cordon/coping ledge
+    rampartBatch.box(mats.coping, mx, 0.45, mz, len + 0.5, 0.9, 2.2, ry, 3.0);
+    rampartBatch.box(mats.coping, mx, RH + 0.18, mz, len + 0.55, 0.36, 2.15, ry, 3.0);
+    // Crenelated merlons along long rampart faces
+    if (len >= 6) {
+      const mCount = Math.floor(len / 5.2);
+      for (let k = 0; k < mCount; k++) {
+        const t = (k + 0.5) / mCount;
+        const px = ax + dx * t, pz = az + dz * t;
+        rampartBatch.box(mats.rampart, px, RH + 0.85, pz, 2.4, 0.98, 1.5, ry, 2.6);
+        rampartBatch.box(mats.coping, px, RH + 1.4, pz, 2.55, 0.16, 1.65, ry, 2.4);
+      }
+    }
+    // Corner bastion neon beacon strip at major vertices
+    if (i % 3 === 0) {
+      rampartBatch.box(mats.iron, ax, RH + 1.1, az, 0.55, 1.8, 0.55);
+      rampartBatch.box(mats.neonCyan, ax, RH + 1.85, az, 0.62, 0.22, 0.62);
+    }
     collision.addSegment(ax, az, bx, bz, Infinity, -0.25, 'wall');
   }
 
-  // Internal walls (city_wall, wall, retaining_wall) with automatic 4.2 m openings where footpaths cross
+  // Internal walls (city_wall, wall, retaining_wall) with automatic 5.6 m openings where footpaths cross
   const internalWallCuts = (ax, az, bx, bz) => {
     const len = Math.hypot(bx - ax, bz - az);
     if (len < 0.5) return [];
@@ -325,11 +331,10 @@ export async function buildCitadelleWorld(scene, renderer) {
   for (const w of data.walls || []) {
     if (w.kind === 'fence' || w.layer < 0) continue;
     const h = w.kind === 'city_wall' ? 5.2 : w.kind === 'retaining_wall' ? 2.4 : 2.8;
-    const thick = w.kind === 'city_wall' ? 1.3 : 0.7;
+    const thick = w.kind === 'city_wall' ? 1.35 : 0.72;
     for (let i = 0; i < w.pts.length - 1; i++) {
       const [ax, az] = w.pts[i], [bx, bz] = w.pts[i + 1];
       if (!inCitadel((ax + bx) / 2, (az + bz) / 2)) continue;
-      // Skip walls very close to outer perimeter
       const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz);
       if (len < 0.4) continue;
       const cuts = internalWallCuts(ax, az, bx, bz);
@@ -342,39 +347,33 @@ export async function buildCitadelleWorld(scene, renderer) {
         const segLen = (t1 - t0) * len;
         if (segLen < 0.5) continue;
         const sx = ax + dx * t0, sz = az + dz * t0, ex = ax + dx * t1, ez = az + dz * t1;
-        pushBoxTo(wallPos, wallNor, wallIdx, (sx + ex) / 2, h / 2, (sz + ez) / 2, segLen, h, thick, ry);
-        pushBoxTo(copePos, copeNor, copeIdx, (sx + ex) / 2, h + 0.12, (sz + ez) / 2, segLen + 0.1, 0.24, thick + 0.2, ry);
+        rampartBatch.box(mats.rampart, (sx + ex) / 2, h / 2, (sz + ez) / 2, segLen, h, thick, ry, 3.2);
+        rampartBatch.box(mats.coping, (sx + ex) / 2, h + 0.12, (sz + ez) / 2, segLen + 0.12, 0.24, thick + 0.24, ry, 2.8);
         collision.addSegment(sx, sz, ex, ez, Math.max(h, 4.5), -0.25, 'wall');
       }
-      // Arch lintel over carved gateways in city_wall
+      // Arch lintel + stone jamb pillars + neon under-strip over carved gateways in city_wall
       if (w.kind === 'city_wall') {
         for (const [c0, c1] of cuts) {
           const clen = (c1 - c0) * len;
           if (clen < 1 || clen > 8) continue;
           const sx = ax + dx * c0, sz = az + dz * c0, ex = ax + dx * c1, ez = az + dz * c1;
-          pushBoxTo(wallPos, wallNor, wallIdx, (sx + ex) / 2, h - 0.65, (sz + ez) / 2, clen + 0.2, 1.3, thick, ry);
+          const gmx = (sx + ex) / 2, gmz = (sz + ez) / 2;
+          rampartBatch.box(mats.rampart, gmx, h - 0.65, gmz, clen + 0.3, 1.3, thick, ry, 2.8);
+          rampartBatch.box(mats.coping, gmx, h + 0.14, gmz, clen + 0.45, 0.28, thick + 0.3, ry, 2.4);
+          // Framed stone pilasters on left/right of gateway
+          rampartBatch.box(mats.coping, sx, h / 2, sz, 0.5, h, thick + 0.25, ry, 2.4);
+          rampartBatch.box(mats.coping, ex, h / 2, ez, 0.5, h, thick + 0.25, ry, 2.4);
+          // Warm tactical neon guidance bar beneath the stone archway
+          rampartBatch.box(mats.neonAmber, gmx, h - 1.33, gmz, clen - 0.4, 0.08, 0.14, ry);
+          lightSources.push({ x: gmx, y: h - 1.5, z: gmz, color: 0xffaa44, intensity: 7.5, dist: 16, base: 7.5 });
         }
       }
     }
   }
-  if (wallPos.length) {
-    const wg = new THREE.BufferGeometry();
-    wg.setAttribute('position', new THREE.Float32BufferAttribute(wallPos, 3));
-    wg.setAttribute('normal', new THREE.Float32BufferAttribute(wallNor, 3));
-    wg.setIndex(wallIdx);
-    const wm = new THREE.Mesh(wg, rampartMat);
-    wm.castShadow = wm.receiveShadow = true;
-    rampartGroup.add(wm);
-  }
-  if (copePos.length) {
-    const cg = new THREE.BufferGeometry();
-    cg.setAttribute('position', new THREE.Float32BufferAttribute(copePos, 3));
-    cg.setAttribute('normal', new THREE.Float32BufferAttribute(copeNor, 3));
-    cg.setIndex(copeIdx);
-    const cm = new THREE.Mesh(cg, copingMat);
-    cm.receiveShadow = true;
-    rampartGroup.add(cm);
-  }
+  rampartBatch.build(rampartGroup, {
+    castShadowMats: new Set([mats.rampart]),
+    receiveShadowMats: new Set([mats.rampart, mats.coping]),
+  });
 
   // ------------------------------------------------------------------ 4. Citadelle Buildings + Key Buildings + Interiors
   const blds = [];
@@ -526,55 +525,53 @@ export async function buildCitadelleWorld(scene, renderer) {
   const barkMat = new THREE.MeshStandardMaterial({ map: barkP.map, normalMap: barkP.normalMap, color: 0x6b5c4d, roughness: 0.95 });
   const treesApi = createTrees(scene, treesList, barkMat);
 
-  // Street lamps inside Citadelle (sources only)
-  const lampPostGeo = new THREE.CylinderGeometry(0.06, 0.1, 4.2, 6);
-  const lampHeadGeo = new THREE.SphereGeometry(0.18, 8, 6);
-  const lampPostMat = new THREE.MeshStandardMaterial({ color: 0x22252a, roughness: 0.6, metalness: 0.7 });
-  const lampHeadMat = new THREE.MeshBasicMaterial({ color: 0xffd28a });
-  const lampMats = [];
+  // Street lamps & tactical neon beacons inside Citadelle (batched static GPU-only meshes)
+  const lampGroup = new THREE.Group();
+  lampGroup.name = 'citadelle_lamps_props';
+  scene.add(lampGroup);
+  const lampBatch = createStaticBatcher();
+  const lampCoords = [];
   for (const [lx, lz] of data.lamps || []) {
     if (!inCitadel(lx, lz) || insideBuilding(lx, lz)) continue;
-    lampMats.push(new THREE.Matrix4().makeTranslation(lx, 2.1, lz));
-    lightSources.push({ x: lx, y: 4.1, z: lz, color: 0xffc670, intensity: 7, dist: 18, base: 7 });
+    lampCoords.push([lx, lz, false]);
   }
-  // Extra courtyard lanterns so key zones are dramatically lit at night
-  for (const [lx, lz] of [[-120, -188], [-115, -110], [-30, -90], [45, -15], [90, 45], [75, 105], [135, 180], [105, 210]]) {
-    lampMats.push(new THREE.Matrix4().makeTranslation(lx, 2.1, lz));
-    lightSources.push({ x: lx, y: 4.1, z: lz, color: 0xffc670, intensity: 8, dist: 20, base: 8 });
+  // Key tactical courtyard lanterns with subtle cyan beacon ring
+  for (const [lx, lz] of [[-120, -188], [-115, -110], [-30, -90], [45, -15], [76, 48], [66, 94], [135, 180], [105, 210]]) {
+    lampCoords.push([lx, lz, true]);
   }
-  if (lampMats.length) {
-    const pm = new THREE.InstancedMesh(lampPostGeo, lampPostMat, lampMats.length);
-    const hm = new THREE.InstancedMesh(lampHeadGeo, lampHeadMat, lampMats.length);
-    lampMats.forEach((m, i) => {
-      pm.setMatrixAt(i, m);
-      hm.setMatrixAt(i, new THREE.Matrix4().makeTranslation(m.elements[12], 4.25, m.elements[14]));
-    });
-    scene.add(pm, hm);
+  for (const [lx, lz, isKey] of lampCoords) {
+    lampBatch.cyl(mats.iron, lx, 2.1, lz, 0.06, 0.11, 4.2, 6);
+    lampBatch.box(mats.iron, lx, 0.14, lz, 0.36, 0.28, 0.36);
+    lampBatch.box(mats.iron, lx, 4.48, lz, 0.44, 0.08, 0.44);
+    lampBatch.box(mats.iron, lx, 3.96, lz, 0.38, 0.07, 0.38);
+    lampBatch.box(mats.neonAmber, lx, 4.22, lz, 0.22, 0.38, 0.22);
+    if (isKey) {
+      lampBatch.box(mats.neonCyan, lx, 2.85, lz, 0.24, 0.07, 0.24);
+    }
+    lightSources.push({ x: lx, y: 4.15, z: lz, color: isKey ? 0xffd088 : 0xffc670, intensity: isKey ? 8.5 : 7, dist: isKey ? 22 : 18, base: isKey ? 8.5 : 7 });
   }
+  // Fortified military sandbag barricades & supply crates in open courtyards (safe clear of stairwells)
+  const coverSpots = [
+    [-112, -186, 0.2], [-108, -114, -0.35], [-24, -84, 0.15], [38, -8, -0.2],
+    [80, 62, 0.4], [60, 82, -0.25], [126, 174, 0.3], [112, 222, -0.15],
+  ];
+  for (const [cx, cz, rot] of coverSpots) {
+    if (!inCitadel(cx, cz) || insideBuilding(cx, cz)) continue;
+    lampBatch.box(mats.sandbag, cx, 0.42, cz, 2.4, 0.84, 0.82, rot);
+    lampBatch.box(mats.sandbag, cx, 0.94, cz, 1.9, 0.28, 0.66, rot);
+    lampBatch.box(mats.wood, cx + Math.cos(rot) * 1.55, 0.5, cz - Math.sin(rot) * 1.55, 0.95, 1.0, 0.95, rot + 0.12);
+    lampBatch.box(mats.iron, cx + Math.cos(rot) * 1.55, 0.96, cz - Math.sin(rot) * 1.55, 1.0, 0.08, 1.0, rot + 0.12);
+    collision.addBox(cx, cz, 2.5, 0.9, -rot, 1.15, -0.25, 'prop');
+  }
+  lampBatch.build(lampGroup, { receiveShadowMats: new Set([mats.sandbag, mats.wood]) });
 
   // ------------------------------------------------------------------ 6. Doors & Basements
   const addDoor = (d) => { const id = doors.length; d.id = id; if (!d.points) d.points = d.hit || []; doors.push(d); return id; };
   const zoneIndexByName = (name) => ZONE_NAMES.indexOf(name);
 
-  const makeSignCanvas = (price, label) => {
-    const cv = document.createElement('canvas'); cv.width = 512; cv.height = 192;
-    const x = cv.getContext('2d');
-    x.fillStyle = '#0d0d10'; x.fillRect(0, 0, 512, 192);
-    x.strokeStyle = '#ffd24a'; x.lineWidth = 6; x.strokeRect(5, 5, 502, 182);
-    x.textAlign = 'center';
-    x.fillStyle = '#ffffff'; x.font = 'bold 30px Arial, sans-serif'; x.fillText(label, 256, 66);
-    x.fillStyle = '#ffd24a'; x.font = 'bold 52px Impact, Arial, sans-serif'; x.fillText(`${price} PTS`, 256, 146);
-    const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
-    return t;
-  };
-  const makeWallSign = (price, label) => {
-    const t = makeSignCanvas(price, label);
-    return new THREE.Mesh(new THREE.PlaneGeometry(2.2, 0.82), new THREE.MeshStandardMaterial({ map: t, roughness: 0.72 }));
-  };
-
   // Build Sous-Sols (adds ground holes, basement regions/links, stair doors & tunnel gate)
   const basements = buildCitadelleBasements({
-    scene, levels, collision, lightSources, addDoor, zoneIndexByName, makeWallSign,
+    scene, levels, collision, lightSources, addDoor, zoneIndexByName, mats,
   });
   cutGroundHoles(levels.holePolys);
 
@@ -768,7 +765,14 @@ export async function buildCitadelleWorld(scene, renderer) {
     const SW = 512, SH_ = 192, sCols = 2, sRows = Math.max(1, Math.ceil(links.length / sCols));
     const signCv = document.createElement('canvas'); signCv.width = SW * sCols; signCv.height = SH_ * sRows;
     const signTex = new THREE.CanvasTexture(signCv); signTex.colorSpace = THREE.SRGBColorSpace;
-    const signMat = new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.72 });
+    const signMat = new THREE.MeshStandardMaterial({
+      map: signTex,
+      emissive: 0xffffff,
+      emissiveMap: signTex,
+      emissiveIntensity: 1.35,
+      roughness: 0.36,
+      metalness: 0.14,
+    });
     const signUV = (geo, di) => {
       const ox = (di % sCols) * SW, oy = Math.floor(di / sCols) * SH_, uv = geo.attributes.uv;
       for (let i = 0; i < uv.count; i++) uv.setXY(i, (ox + 3 + uv.getX(i) * (SW - 6)) / signCv.width, 1 - (oy + 3 + (1 - uv.getY(i)) * (SH_ - 6)) / signCv.height);
@@ -781,11 +785,18 @@ export async function buildCitadelleWorld(scene, renderer) {
       const label = ZONE_NAMES[toZone];
       const sctx = signCv.getContext('2d');
       const ox = (di % sCols) * SW, oy = Math.floor(di / sCols) * SH_;
-      sctx.fillStyle = '#0d0d10'; sctx.fillRect(ox, oy, SW, SH_);
-      sctx.strokeStyle = '#ffd24a'; sctx.lineWidth = 6; sctx.strokeRect(ox + 5, oy + 5, SW - 10, SH_ - 10);
+      sctx.fillStyle = '#070a10'; sctx.fillRect(ox, oy, SW, SH_);
+      sctx.save();
+      sctx.shadowColor = '#ffd24a'; sctx.shadowBlur = 14;
+      sctx.strokeStyle = '#ffd24a'; sctx.lineWidth = 6; sctx.strokeRect(ox + 7, oy + 7, SW - 14, SH_ - 14);
+      sctx.restore();
       sctx.textAlign = 'center';
-      sctx.fillStyle = '#fff'; sctx.font = 'bold 30px Arial, sans-serif'; sctx.fillText(label, ox + SW / 2, oy + 66);
-      sctx.fillStyle = '#ffd24a'; sctx.font = 'bold 52px Impact, Arial, sans-serif'; sctx.fillText(`${price} PTS`, ox + SW / 2, oy + 146);
+      sctx.fillStyle = '#00e5ff'; sctx.font = 'bold 18px "Courier New", monospace'; sctx.fillText('SECTEUR CITADELLE · VERROUILLÉ', ox + SW / 2, oy + 38);
+      sctx.fillStyle = '#fff'; sctx.font = 'bold 31px Arial, sans-serif'; sctx.fillText(label, ox + SW / 2, oy + 84);
+      sctx.save();
+      sctx.shadowColor = '#ffd24a'; sctx.shadowBlur = 16;
+      sctx.fillStyle = '#ffd24a'; sctx.font = 'bold 52px Impact, Arial, sans-serif'; sctx.fillText(`${price} PTS`, ox + SW / 2, oy + 154);
+      sctx.restore();
 
       const segs = [], hit = [], parts = [];
       for (const r of straightPieces(g.runs)) {
@@ -801,6 +812,10 @@ export async function buildCitadelleWorld(scene, renderer) {
         const ang = Math.atan2(r.z1 - r.z0, r.x1 - r.x0);
         gateMesh.position.set((r.x0 + r.x1) / 2, 0, (r.z0 + r.z1) / 2);
         gateMesh.rotation.y = -ang;
+        // Glowing neon security strip along top rail of locked gate (removed automatically when gate opens)
+        const neonBar = new THREE.Mesh(new THREE.BoxGeometry(Math.max(0.4, len - 0.3), 0.06, 0.1), mats.neonAmber);
+        neonBar.position.set(0, 2.95, 0);
+        gateMesh.add(neonBar);
         parts.push(gateMesh);
         if (len >= 2.2) {
           for (const side of [-1, 1]) {
@@ -1299,27 +1314,38 @@ export async function buildCitadelleWorld(scene, renderer) {
     const W = Math.round(halfX * 2 * MAP_SCALE), H = Math.round(halfZ * 2 * MAP_SCALE);
     const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
     const ctx = cv.getContext('2d');
-    ctx.fillStyle = '#090d14'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#060a12'; ctx.fillRect(0, 0, W, H);
     const toPx = (x, z) => [(x + halfX) * MAP_SCALE, (z + halfZ) * MAP_SCALE];
-    // Citadelle footprint fill
+    // Subtle tactical grid
+    ctx.strokeStyle = 'rgba(0,229,255,0.04)'; ctx.lineWidth = 1;
+    for (let x = -halfX; x <= halfX; x += 40) { const [px] = toPx(x, 0); ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, H); ctx.stroke(); }
+    for (let z = -halfZ; z <= halfZ; z += 40) { const [, pz] = toPx(0, z); ctx.beginPath(); ctx.moveTo(0, pz); ctx.lineTo(W, pz); ctx.stroke(); }
+    // Citadelle footprint fill with Vauban neon perimeter
     ctx.beginPath();
     citadelPoly.forEach(([x, z], idx) => { const [px, pz] = toPx(x, z); if (!idx) ctx.moveTo(px, pz); else ctx.lineTo(px, pz); });
     ctx.closePath();
-    ctx.fillStyle = '#252a32'; ctx.fill();
-    ctx.strokeStyle = '#d4c39c'; ctx.lineWidth = 3; ctx.stroke();
+    ctx.fillStyle = '#1b222e'; ctx.fill();
+    ctx.save();
+    ctx.shadowColor = '#00e5ff'; ctx.shadowBlur = 10;
+    ctx.strokeStyle = '#67e8f9'; ctx.lineWidth = 3; ctx.stroke();
+    ctx.restore();
     // Buildings
     for (const b of blds) {
       ctx.beginPath();
       b.pts.forEach(([x, z], idx) => { const [px, pz] = toPx(x, z); if (!idx) ctx.moveTo(px, pz); else ctx.lineTo(px, pz); });
       ctx.closePath();
-      ctx.fillStyle = '#534c42'; ctx.fill();
-      ctx.strokeStyle = '#9b8f7d'; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.fillStyle = '#47433c'; ctx.fill();
+      ctx.strokeStyle = '#a89a84'; ctx.lineWidth = 1.5; ctx.stroke();
     }
-    // Stairwell entrances marked in amber
+    // Glowing stairwell entrances (cyan -> Casemates, violet -> Arsenal)
     for (const st of basements.stairEntries) {
       const [x0, z0] = toPx(st.x0, st.z0), [x1, z1] = toPx(st.x1, st.z1);
-      ctx.fillStyle = '#d49a42';
+      const col = st.targetReg === basements.regArs ? '#c060ff' : '#00e5ff';
+      ctx.save();
+      ctx.shadowColor = col; ctx.shadowBlur = 10;
+      ctx.fillStyle = col;
       ctx.fillRect(x0, z0, x1 - x0, z1 - z0);
+      ctx.restore();
     }
     return cv;
   })();
@@ -1338,6 +1364,7 @@ export async function buildCitadelleWorld(scene, renderer) {
     onIsland: (x, z) => inCitadel(x, z) && !levels.inHole(x, z),
   });
   let reliefTimer = 0;
+  let neonClock = 0;
 
   return {
     half: Math.max(halfX, halfZ),
@@ -1418,6 +1445,11 @@ export async function buildCitadelleWorld(scene, renderer) {
       sky.position.set(px, 0, pz);
       keyBuildings.update(px, pz);
       if (waterNormal) { waterNormal.offset.x += dt * 0.004; waterNormal.offset.y += dt * 0.0025; }
+      neonClock += dt;
+      for (let i = 0; i < mats.pulseMaterials.length; i++) {
+        const p = mats.pulseMaterials[i];
+        p.mat.emissiveIntensity = p.base + Math.sin(neonClock * p.hz * Math.PI * 2) * p.amp;
+      }
       lightTimer -= dt;
       if (py != null) lightY = py;
       if (lightTimer <= 0) { lightTimer = 0.4; assignLights(px, pz); }

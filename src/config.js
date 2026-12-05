@@ -168,8 +168,8 @@ export const CONFIG = {
   spawnPoints: CURRENT_MAP === 'citadelle' ? [
     { x: -120.0, z: -195.0, yaw: -2.8, name: 'Parvis Front Saint-Étienne', zone: 'Front Saint-Étienne' },
     { x: -30.0, z: -90.0, yaw: -2.5, name: 'Esplanade du Front Royal', zone: 'Esplanade du Front Royal' },
-    { x: 90.0, z: 45.0, yaw: 0, name: "Cour d'Honneur Nord", zone: "Cour d'Honneur Nord" },
-    { x: 75.0, z: 105.0, yaw: 0, name: "Cour d'Honneur Sud", zone: "Cour d'Honneur Sud" },
+    { x: 76.0, z: 48.0, yaw: -1.4, name: "Cour d'Honneur Nord", zone: "Cour d'Honneur Nord" },
+    { x: 64.0, z: 92.0, yaw: -2.4, name: "Cour d'Honneur Sud", zone: "Cour d'Honneur Sud" },
   ] : [
     { x: -0.6, z: -30.9, yaw: 0, name: 'Place du Marché-Neuf', zone: 'Marché-Neuf' },
     { x: -195.0, z: -142.0, yaw: 1.57, name: 'Place Kléber', zone: 'Place Kléber' },

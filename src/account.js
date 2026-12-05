@@ -1,6 +1,6 @@
 // Système de compte hybride (serveur /api/account/* + miroir localStorage),
 // suivi de carrière et progression d'expérience / grades militaires.
-import { CONFIG } from './config.js';
+import { CONFIG, CURRENT_MAP } from './config.js';
 import { CHARACTERS, charStatsOf, isCharUnlocked } from './characters.js';
 
 const STORAGE_KEY = 'zombie_account_v1';
@@ -115,6 +115,7 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
     stats: defaultStats(),
     history: [],
     syncStatus: 'local', // 'synced' | 'syncing' | 'local' | 'reauth'
+    storage: 'local', // 'neon' | 'json' | 'local'
     lastSync: null,
   };
 
@@ -129,7 +130,8 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
   };
 
   let modalOpen = false;
-  let activeTab = 'profile'; // 'profile' | 'auth'
+  let activeTab = 'profile'; // 'profile' | 'leaderboard' | 'auth'
+  let leaderboardData = { loading: false, storage: null, players: [], err: null };
   let authMsg = null; // { kind: 'ok'|'err'|'info', text }
   let saveTimer = null;
   let syncTimer = null;
@@ -189,6 +191,7 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
       body: body != null ? JSON.stringify(body) : undefined,
     });
     const data = await res.json().catch(() => ({}));
+    if (data?.storage) state.storage = data.storage;
     return { ok: res.ok, status: res.status, data };
   }
 
@@ -327,6 +330,7 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
         id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
         date: new Date().toISOString(),
         mode: multiplayer ? 'coop' : 'solo',
+        map: CURRENT_MAP,
         round: round | 0,
         kills: kills | 0,
         headshots: headshots | 0,
@@ -519,9 +523,29 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
     },
   };
 
+  async function fetchLeaderboard() {
+    leaderboardData = { ...leaderboardData, loading: true, err: null };
+    renderModal();
+    try {
+      const res = await api('leaderboard', null, 'GET');
+      if (!res.ok) {
+        leaderboardData = { loading: false, storage: null, players: [], err: 'Classement indisponible.' };
+      } else {
+        leaderboardData = { loading: false, storage: res.data?.storage || 'json', players: res.data?.players || [], err: null };
+      }
+    } catch {
+      leaderboardData = { loading: false, storage: null, players: [], err: 'Serveur inaccessible.' };
+    }
+    renderModal();
+  }
+
   // ------------------------------------------------ Rendu UI (Hub + Modale)
   function syncBadgeHtml() {
-    if (state.mode === 'account' && state.syncStatus === 'synced') return '<span class="acc-sync ok">☁ Synchronisé</span>';
+    if (state.mode === 'account' && state.syncStatus === 'synced') {
+      return state.storage === 'neon'
+        ? '<span class="acc-sync ok" style="border-color:rgba(34,211,238,0.6);color:#67e8f9;background:rgba(8,51,68,0.6)">⚡ Neon DB</span>'
+        : '<span class="acc-sync ok">☁ Synchronisé</span>';
+    }
     if (state.mode === 'account' && state.syncStatus === 'syncing') return '<span class="acc-sync">↻ Synchro…</span>';
     if (state.mode === 'account' && state.syncStatus === 'reauth') return '<span class="acc-sync warn">⚠ Reconnexion requise</span>';
     return '<span class="acc-sync local">💾 Local</span>';
@@ -562,15 +586,17 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
 
     const histHtml = state.history.length
       ? `<table class="acc-hist-table">
-          <thead><tr><th>DATE</th><th>MODE</th><th>MANCHE</th><th>ÉLIM.</th><th>XP</th><th>ISSUE</th></tr></thead>
+          <thead><tr><th>DATE</th><th>CARTE</th><th>MODE</th><th>MANCHE</th><th>ÉLIM.</th><th>XP</th><th>ISSUE</th></tr></thead>
           <tbody>
             ${state.history.slice(0, 6).map((m) => {
               const d = m.date ? m.date.slice(5, 16).replace('T', ' ') : '—';
+              const mapLabel = m.map === 'citadelle' ? '🏰 Besançon' : '⛪ Strasbourg';
               const resBadge = m.victory
                 ? '<span class="acc-res win">VICTOIRE</span>'
                 : '<span class="acc-res loss">ÉLIMINÉ</span>';
               return `<tr>
                 <td>${esc(d)}</td>
+                <td>${mapLabel}</td>
                 <td>${m.mode === 'coop' ? 'Co-op' : 'Solo'}</td>
                 <td><b>${m.round}</b></td>
                 <td>${m.kills}</td>
@@ -688,6 +714,39 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
         </div>
       `;
 
+    const lbRows = leaderboardData.players.map((pl, idx) => {
+      const lv = levelInfo(pl.xp);
+      const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`;
+      const isMe = state.username && pl.username.toLowerCase() === state.username.toLowerCase();
+      return `<tr${isMe ? ' style="background:rgba(34,211,238,0.12)"' : ''}>
+        <td><b>${medal}</b></td>
+        <td><b style="color:${isMe ? '#67e8f9' : '#f8fafc'}">${esc(pl.username)}</b></td>
+        <td><span style="color:${lv.rank.color}">${lv.rank.icon} Niv. ${lv.level}</span></td>
+        <td><b>${pl.bestRound}</b></td>
+        <td>${pl.kills.toLocaleString('fr-FR')}</td>
+        <td class="acc-xp-col">${pl.xp.toLocaleString('fr-FR')} XP</td>
+      </tr>`;
+    }).join('');
+    const lbSource = leaderboardData.storage === 'neon' ? '⚡ Base Neon PostgreSQL' : '☁ Serveur actif';
+    const leaderboardTabHtml = `
+      <div class="acc-section">
+        <div class="acc-sec-title" style="display:flex;justify-content:space-between;align-items:center">
+          <span>🏆 CLASSEMENT DES SURVIVANTS (${lbSource})</span>
+          <button type="button" class="btn acc-btn-sub" id="btnAccLbRefresh" style="padding:4px 10px;font-size:11px">↻ ACTUALISER</button>
+        </div>
+        ${leaderboardData.loading
+          ? '<div class="acc-empty">Chargement du classement…</div>'
+          : leaderboardData.err
+            ? `<div class="acc-empty">${esc(leaderboardData.err)}</div>`
+            : lbRows
+              ? `<table class="acc-hist-table">
+                  <thead><tr><th>RANG</th><th>SURVIVANT</th><th>GRADE</th><th>RECORD</th><th>ÉLIM.</th><th>XP</th></tr></thead>
+                  <tbody>${lbRows}</tbody>
+                </table>`
+              : '<div class="acc-empty">Aucun survivant classé pour l\'instant. Créez un compte pour entrer dans le classement !</div>'}
+      </div>
+    `;
+
     modal.innerHTML = `
       <div class="acc-dialog">
         <div class="acc-header">
@@ -695,7 +754,7 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
             <div class="acc-emblem" style="border-color:${info.rank.color}88">${info.rank.icon}</div>
             <div>
               <div class="acc-head-name">${esc(displayName)} <span class="acc-mode-tag">${modeTag}</span> ${syncBadgeHtml()}</div>
-              <div class="acc-head-sub">Niv. ${info.level} · ${esc(info.rank.name)} · Suivi de carrière Strasbourg</div>
+              <div class="acc-head-sub">Niv. ${info.level} · ${esc(info.rank.name)} · Carrière Strasbourg &amp; Besançon</div>
             </div>
           </div>
           <button type="button" class="acc-close" id="btnAccClose" title="Fermer (Échap)">✕</button>
@@ -703,12 +762,13 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
 
         <div class="acc-tabs">
           <button type="button" class="acc-tab ${activeTab === 'profile' ? 'active' : ''}" data-acc-tab="profile">📊 PROFIL &amp; CARRIÈRE</button>
+          <button type="button" class="acc-tab ${activeTab === 'leaderboard' ? 'active' : ''}" data-acc-tab="leaderboard">🏆 CLASSEMENT</button>
           <button type="button" class="acc-tab ${activeTab === 'auth' ? 'active' : ''}" data-acc-tab="auth">🔐 COMPTE &amp; SYNCHRO</button>
         </div>
 
         <div class="acc-body">
           ${msgHtml}
-          ${activeTab === 'profile' ? profileTabHtml : authTabHtml}
+          ${activeTab === 'profile' ? profileTabHtml : activeTab === 'leaderboard' ? leaderboardTabHtml : authTabHtml}
         </div>
       </div>
     `;
@@ -716,8 +776,14 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
     // Événements internes de la modale
     modal.querySelector('#btnAccClose')?.addEventListener('click', () => account.closeModal());
     modal.querySelectorAll('[data-acc-tab]').forEach((b) => {
-      b.addEventListener('click', () => { activeTab = b.dataset.accTab; authMsg = null; renderModal(); });
+      b.addEventListener('click', () => {
+        activeTab = b.dataset.accTab;
+        authMsg = null;
+        if (activeTab === 'leaderboard') fetchLeaderboard();
+        else renderModal();
+      });
     });
+    modal.querySelector('#btnAccLbRefresh')?.addEventListener('click', () => fetchLeaderboard());
     modal.querySelector('#formAccLogin')?.addEventListener('submit', (e) => {
       e.preventDefault();
       account.login(modal.querySelector('#accLoginUser').value, modal.querySelector('#accLoginPass').value);
