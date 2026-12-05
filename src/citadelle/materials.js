@@ -476,6 +476,54 @@ export function makeNeonSignMaterial(price, label, { accent = '#ffd24a', subtitl
   });
 }
 
+// High-contrast French wayfinding & heritage monument plaque material (no PTS suffix)
+export function makeWayfinderSignMaterial(title, subtitle = '', accent = '#00e5ff') {
+  const cv = document.createElement('canvas');
+  cv.width = 512;
+  cv.height = 160;
+  const x = cv.getContext('2d');
+
+  x.fillStyle = '#0b0f17';
+  x.fillRect(0, 0, 512, 160);
+  x.fillStyle = 'rgba(255,255,255,0.03)';
+  for (let y = 0; y < 160; y += 8) x.fillRect(0, y, 512, 2);
+
+  x.save();
+  x.shadowColor = accent;
+  x.shadowBlur = 14;
+  x.strokeStyle = accent;
+  x.lineWidth = 5;
+  x.strokeRect(8, 8, 496, 144);
+  x.restore();
+
+  x.textAlign = 'center';
+  x.textBaseline = 'middle';
+  x.save();
+  x.shadowColor = accent;
+  x.shadowBlur = 14;
+  x.fillStyle = '#ffffff';
+  x.font = 'bold 42px Arial, sans-serif';
+  x.fillText(title, 256, subtitle ? 64 : 80, 472);
+  x.restore();
+
+  if (subtitle) {
+    x.fillStyle = accent;
+    x.font = 'bold 21px Arial, sans-serif';
+    x.fillText(subtitle, 256, 118, 472);
+  }
+
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.MeshStandardMaterial({
+    map: tex,
+    emissive: 0xffffff,
+    emissiveMap: tex,
+    emissiveIntensity: 1.25,
+    roughness: 0.38,
+    metalness: 0.15,
+  });
+}
+
 // Static geometry batcher: merges boxes, cylinders & cones per material with world-scaled UVs
 export function createStaticBatcher() {
   const buckets = new Map();

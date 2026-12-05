@@ -82,6 +82,20 @@ export function installTerrain(isl) {
   return true;
 }
 
+// Install a custom symmetric heightmap (e.g. Besançon Citadelle plateau at y = 0 descending to Centre-Ville at y = -16 m)
+export function installCustomTerrain({ h, nx, nz, hx, hz, cell, water = -17.4 }) {
+  const half = new Uint16Array(nx * nz);
+  for (let i = 0; i < h.length; i++) half[i] = THREE.DataUtils.toHalfFloat(h[i]);
+  const tex = new THREE.DataTexture(half, nx, nz, THREE.RedFormat, THREE.HalfFloatType);
+  tex.minFilter = tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  U.tTerrain.value = tex;
+  U.uTerrain.value.set(hx, hz, nx * cell, nz * cell);
+  data = { h, nx, nz, hx, hz, cell, water, tex, uniforms: U };
+  return true;
+}
+
 // Program sharing (A4): EVERY standard / basic material carries the same terrain code in its vertex shader, switched per material by the
 // `uTerrainK` uniform (1 = scenery that follows the relief, 0 = dynamic bodies at absolute heights). Patched and unpatched twins therefore
 // share one program instead of two (the cache key is the same prototype function for both).

@@ -504,12 +504,12 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
   ];
 
   function inBasement(x, z, y = 0) {
-    if (y > -1.2) return false;
+    if (y > -1.2 || y < -7.5) return false;
     return rects.some((r) => x >= r.x0 - 0.5 && x <= r.x1 + 0.5 && z >= r.z0 - 0.5 && z <= r.z1 + 0.5);
   }
 
   function ceilingAt(x, z, y) {
-    if (y == null || y > -0.8) return null;
+    if (y == null || y > -0.8 || y < -7.5) return null;
     for (const r of rects) {
       if (x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1) return CEIL_Y;
     }
@@ -517,7 +517,7 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
   }
 
   function zoneOf(x, z, y = 0) {
-    if (y > -1.5) return -1;
+    if (y > -1.5 || y < -7.5) return -1;
     for (const r of rects) {
       if (x >= r.x0 - 0.5 && x <= r.x1 + 0.5 && z >= r.z0 - 0.5 && z <= r.z1 + 0.5) {
         return r.region === regCas ? ziCas : ziArs;
@@ -527,7 +527,7 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
   }
 
   function regionAt(x, z, y = 0) {
-    if (y > -1.5) return 0;
+    if (y > -1.5 || y < -7.5) return 0;
     for (const r of rects) {
       if (x >= r.x0 - 0.5 && x <= r.x1 + 0.5 && z >= r.z0 - 0.5 && z <= r.z1 + 0.5) return r.region;
     }

@@ -22,10 +22,10 @@ export const MAPS = {
   },
   citadelle: {
     id: 'citadelle',
-    name: 'Besançon — Citadelle Vauban',
-    short: 'Citadelle de Besançon',
-    badge: 'NOUVELLE MAP',
-    desc: 'Forteresse Vauban, 10 zones, bâtiments fortifiés & sous-sols voûtés',
+    name: 'Besançon — Citadelle & Centre-Ville',
+    short: 'Citadelle & Besançon',
+    badge: 'CITADELLE + VILLE',
+    desc: 'Forteresse Vauban, sous-sols voûtés & Centre-Ville en contre-bas (14 zones : Cathédrale Saint-Jean, Porte Noire, Granvelle)',
   },
 };
 
@@ -72,6 +72,11 @@ export const CITADELLE_SECTOR = {
     // Zones 8 & 9 : Sous-sols voûtés de la Citadelle (y = -4.2 m)
     { name: 'Casemates du Front Royal', pocket: 'basement', isolatedRnd: true, doorPrice: 1250, items: ['station', 'wall:crossbow', 'wall:m79', 'perk:tombstone', 'box', 'nvg'] },
     { name: "Souterrains de l'Arsenal", pocket: 'basement', isolatedRnd: true, doorPrice: 1500, items: ['pap', 'station', 'wall:magnum', 'wall:sniper', 'perk:deathperception', 'box'] },
+    // Zones 10–13 : Centre-Ville de Besançon en contre-bas (y = 0 -> -16 m, La Boucle historique)
+    { name: 'Montée de la Citadelle', downtown: true, seed: { x: -153, z: -295 }, doorPrice: 1000, items: ['station', 'wall:mp5', 'wall:famas', 'perk:staminup'] },
+    { name: 'Quartier Saint-Jean', downtown: true, seed: { x: -180, z: -409 }, doorPrice: 1250, items: ['station', 'wall:ak47', 'wall:saiga', 'perk:juggernog', 'perk:speedcola', 'box'] },
+    { name: 'Porte Noire & Square Castan', downtown: true, seed: { x: -268, z: -486 }, doorPrice: 1500, items: ['station', 'wall:scar', 'wall:p90', 'perk:doubletap', 'perk:electriccherry', 'box', 'nvg'] },
+    { name: 'Place Victor-Hugo & Granvelle', downtown: true, seed: { x: -542, z: -585 }, doorPrice: 1750, items: ['pap', 'station', 'wall:m249', 'wall:barrett', 'perk:dyingwish', 'perk:phdflopper', 'box'] },
   ],
 };
 
@@ -170,6 +175,8 @@ export const CONFIG = {
     { x: -30.0, z: -90.0, yaw: -2.5, name: 'Esplanade du Front Royal', zone: 'Esplanade du Front Royal' },
     { x: 76.0, z: 48.0, yaw: -1.4, name: "Cour d'Honneur Nord", zone: "Cour d'Honneur Nord" },
     { x: 64.0, z: 92.0, yaw: -2.4, name: "Cour d'Honneur Sud", zone: "Cour d'Honneur Sud" },
+    { x: -180.0, z: -409.0, yaw: 1.5, name: 'Cathédrale Saint-Jean (Centre-Ville)', zone: 'Quartier Saint-Jean' },
+    { x: -542.0, z: -585.0, yaw: -0.9, name: 'Place Granvelle (Centre-Ville)', zone: 'Place Victor-Hugo & Granvelle' },
   ] : [
     { x: -0.6, z: -30.9, yaw: 0, name: 'Place du Marché-Neuf', zone: 'Marché-Neuf' },
     { x: -195.0, z: -142.0, yaw: 1.57, name: 'Place Kléber', zone: 'Place Kléber' },
@@ -194,6 +201,8 @@ export const CONFIG = {
     ceilY: -0.45,
     stairWidth: 3.4,
     rampartH: 7.5,
+    downtownY: -16.0,
+    waterY: -17.4,
   },
 
 

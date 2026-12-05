@@ -2,6 +2,14 @@
 
 Chaque changement est poussé sur `main` (déploiement Render) avec un nouveau numéro de version et sa description ici.
 
+## v0.117.0 (2026-12-05)
+- **Centre-ville historique de Besançon en contrebas (`La Boucle`)** : la carte Citadelle s'étend désormais en contrebas à `-16 m` d'altitude via une descente progressive continue le long de la **rue des Fusillés de la Résistance** (relief réel multi-altitudes, Doubs à `-17,4 m`), avec **4 nouveaux secteurs jouables** (`Montée de la Citadelle`, `Quartier Saint-Jean`, `Porte Noire & Square Castan`, `Place Victor-Hugo & Granvelle`, soit **14 zones** au total) et un second **Pack-a-Punch** sur la Place Granvelle.
+- **Monuments et repères bisontins** : **Porte Noire** reconstruite en arc de triomphe gallo-romain traversable sur la rue de la Convention (pilastres corinthiens, clé de voûte, attique et éclairages), **Cathédrale Saint-Jean**, colonnade gallo-romaine du **Square Castan**, fontaine et esplanade de la **Place Granvelle**, et barricades de quarantaine militaires en périphérie.
+- **Améliorations de la Citadelle** : percée et encadrement monumental de la **Porte de la Ville** (herse en fer forgé, jambages Vauban et plaque lumineuse) reliant le Front Saint-Étienne à la descente vers la ville, lanternes de belvédère sur les remparts nord-ouest, panneaux directionnels lisibles en français (sans troncature par frustum culling en contrebas) et carte tactique `[M]` étendue à toute la boucle.
+- **Données OSM + IGN BD TOPO élargies** (`tools/fetch-citadelle.mjs`) : 1 044 bâtiments (1 017 calibrés IGN), 202 murs/remparts, 43 passages et 897 tronçons de voirie, avec intérieurs visitables sélectionnés sur le plateau plat du centre-ville.
+- **Audit QA et performances** : `tools/map-audit.mjs` adapté aux cartes multi-altitudes (8 points de vue Citadelle + centre-ville).
+- Vérifié : build de production (`npx vite build`), audit automatisé complet `npm run audit -- --map citadelle --shots` (`0` erreur console/WebGL, `0` fuite de zone, `0` contournement de porte, `0` zone ou machine inaccessible, `0` intérieur creux non sécurisé, `227` draw calls, `309 604` triangles, `42` shaders, `255 Mo` de heap JS, médiane `game.update` `0,3 ms`), inspection visuelle des 8 captures d'écran + carte tactique `[M]`. / Non vérifié : partie complète multi-manches manuelle au clavier/souris et session multijoueur temps réel sur le relais Render.
+
 ## v0.116.1 (2026-12-05)
 - Suppression de `CLAUDE.md` et centralisation des règles, budgets et directives de rendu dans `AGENTS.md`.
 - Attribution d'un modèle optimal par agent selon la tâche : `claude-haiku-4-5` (`flash_lite`/`flash`) pour `explorer` et `map-qa-tester`, `claude-sonnet-5-5` (`flash`) pour `gameplay-coder`, `gui-test-debugger` et `playtest-bug-hunter`, et `claude-opus-5-5` (`pro`) pour `game-designer` et `map-builder`.

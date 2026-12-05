@@ -164,7 +164,8 @@ AUDIT_JS = r"""async () => {
     return false;
   };
   for (const m of w.machines || []) {
-    if ((m.pos?.y ?? 0) < -1.5 || !onMainNav(m.zone)) continue;
+    const relY = (m.pos?.y ?? 0) - (w.terrainY ? w.terrainY(m.pos.x, m.pos.z) : 0);
+    if (relY < -1.5 || !onMainNav(m.zone)) continue;
     if (!canReachSurface(m.pos.x, m.pos.z)) unreachableMachines.push({ type: m.type, zone: w.zoneNames[m.zone], pos: [+m.pos.x.toFixed(1), +m.pos.z.toFixed(1)] });
   }
 
@@ -206,10 +207,12 @@ AUDIT_JS = r"""async () => {
     if (!lk.path?.length || lk.path.length < 2) continue;
     const p0 = lk.path[0], p1 = lk.path[lk.path.length - 1];
     const out = { y: 0, region: 0 };
-    w.floorAt(p0[0], p0[2], p0[1], out);
-    const yStart = +out.y.toFixed(2);
-    w.floorAt(p1[0], p1[2], p1[1], out);
-    const yEnd = +out.y.toFixed(2);
+    const t0 = w.terrainY ? w.terrainY(p0[0], p0[2]) : 0;
+    w.floorAt(p0[0], p0[2], p0[1] + t0, out);
+    const yStart = +(out.y - t0).toFixed(2);
+    const t1 = w.terrainY ? w.terrainY(p1[0], p1[2]) : 0;
+    w.floorAt(p1[0], p1[2], p1[1] + t1, out);
+    const yEnd = +(out.y - t1).toFixed(2);
     stairChecks.push({ name: lk.name, yStart, yEnd, delta: +(yEnd - yStart).toFixed(2) });
   }
 
@@ -260,16 +263,20 @@ with sync_playwright() as p:
     res["errors"] = errors
 
     if TAKE_SHOTS and MAP_ID == "citadelle":
-        # Multi-angle screenshots: surface courtyard + cannon/props + stair C top view + basement stair bottom + Pack-a-Punch
+        # Multi-angle screenshots: Citadelle plateau + Porte de la Ville + hillside ramp + Besançon Centre-Ville landmarks + basements
         shots = [
-            ("courtyard_sud", (66, 0, 90, -2.45, -0.02)),
-            ("courtyard_nord", (76, 0, 48, -1.4, -0.02)),
+            ("courtyard_nord", (76, None, 48, -1.4, -0.02)),
+            ("porte_ville_citadelle", (-239, None, -221, 3.11, 0.12)),
+            ("montee_citadelle", (-185, None, -268, -0.82, -0.06)),
+            ("cathedrale_saint_jean", (-212, None, -438, 0.66, 0.14)),
+            ("porte_noire", (-262, None, -477, -2.46, 0.11)),
+            ("square_castan", (-258, None, -496, 0.72, 0.02)),
+            ("place_granvelle", (-531, None, -577, 0.82, 0.03)),
             ("stair_esplanade_top", (-57, 0, -99, -1.5708, -0.35)),
-            ("stair_esplanade_bot", (-36, -4.2, -99, 1.5708, 0.25)),
-            ("pap_sanctuary", (57, -4.2, 72, -1.5708, 0.04)),
         ]
         for label, (x, y, z, yaw, pitch) in shots:
-            page.evaluate(f"() => {{ game.player.pos.set({x}, {y}, {z}); game.player.yaw = {yaw}; game.player.pitch = {pitch}; game.update(1/60); }}")
+            y_expr = f"{y}" if y is not None else f"game.world.terrainY({x}, {z})"
+            page.evaluate(f"() => {{ game.player.pos.set({x}, {y_expr}, {z}); game.player.yaw = {yaw}; game.player.pitch = {pitch}; game.update(1/60); }}")
             page.wait_for_timeout(250)
             page.screenshot(path=f"{OUT_DIR}/{label}.png", timeout=30000)
 

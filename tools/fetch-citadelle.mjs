@@ -1,33 +1,55 @@
-// Fetch OpenStreetMap + IGN BD TOPO data for La Citadelle de Besançon -> public/data/citadelle.json
+// Fetch OpenStreetMap + IGN BD TOPO data for La Citadelle de Besançon + Centre-Ville (La Boucle) -> public/data/citadelle.json
 // Frame: local metres centered at (47.2300, 6.0335), x = east, z = south.
+// Asymmetric bounds cover both the Citadelle hilltop (x -295..250, z -290..350)
+// and Besançon historic downtown below to the NW (Cathédrale Saint-Jean, Porte Noire, Square Castan, Place Victor-Hugo, Granvelle).
 import fs from 'node:fs';
 import path from 'node:path';
 
-const LAT = 47.2300, LON = 6.0335, HALF = 340, HALFZ = 360;
+const LAT = 47.2300, LON = 6.0335;
+const MIN_X = -620, MAX_X = 340, MIN_Z = -760, MAX_Z = 360;
+const HALF = Math.max(Math.abs(MIN_X), Math.abs(MAX_X));
+const HALFZ = Math.max(Math.abs(MIN_Z), Math.abs(MAX_Z));
 const OUT_PATH = 'public/data/citadelle.json';
 
 const mPerDegLat = 111320;
 const mPerDegLon = 111320 * Math.cos((LAT * Math.PI) / 180);
-const dLat = HALFZ / mPerDegLat, dLon = HALF / mPerDegLon;
-const bbox = `${(LON - dLon).toFixed(6)},${(LAT - dLat).toFixed(6)},${(LON + dLon).toFixed(6)},${(LAT + dLat).toFixed(6)}`;
 
+const toLon = (x) => LON + x / mPerDegLon;
+const toLat = (z) => LAT - z / mPerDegLat;
 const toLocal = (p) => [
   +((p.lon - LON) * mPerDegLon).toFixed(2),
   +(-(p.lat - LAT) * mPerDegLat).toFixed(2),
 ];
 
-const UA = 'ZombieSurvivalGame/1.0 (tools/fetch-citadelle.mjs)';
-async function fetchOsm() {
-  const url = `https://api.openstreetmap.org/api/0.6/map.json?bbox=${bbox}`;
-  console.log('→ Fetching OSM:', url);
-  const res = await fetch(url, { headers: { 'User-Agent': UA } });
-  if (!res.ok) throw new Error(`OSM HTTP ${res.status}`);
-  return res.json();
+const UA = 'ZombieSurvivalGame/1.1 (tools/fetch-citadelle.mjs)';
+async function fetchOsmTiled() {
+  // Fetch in 2x2 tiles so we stay comfortably below OSM /api/0.6/map.json 50k node limit
+  const xSplits = [MIN_X, -150, MAX_X];
+  const zSplits = [MIN_Z, -200, MAX_Z];
+  const elemMap = new Map();
+  for (let ix = 0; ix < xSplits.length - 1; ix++) {
+    for (let iz = 0; iz < zSplits.length - 1; iz++) {
+      const minLon = toLon(xSplits[ix]), maxLon = toLon(xSplits[ix + 1]);
+      const maxLat = toLat(zSplits[iz]), minLat = toLat(zSplits[iz + 1]);
+      const bbox = `${minLon.toFixed(6)},${minLat.toFixed(6)},${maxLon.toFixed(6)},${maxLat.toFixed(6)}`;
+      const url = `https://api.openstreetmap.org/api/0.6/map.json?bbox=${bbox}`;
+      console.log(`→ Fetching OSM tile (${ix},${iz}):`, url);
+      const res = await fetch(url, { headers: { 'User-Agent': UA } });
+      if (!res.ok) throw new Error(`OSM HTTP ${res.status} on tile (${ix},${iz})`);
+      const tile = await res.json();
+      for (const el of tile.elements || []) elemMap.set(`${el.type}:${el.id}`, el);
+    }
+  }
+  return [...elemMap.values()];
 }
 
-const raw = await fetchOsm();
+const elements = await fetchOsmTiled();
 const nodes = new Map();
-for (const el of raw.elements) if (el.type === 'node') nodes.set(el.id, el);
+const ways = new Map();
+for (const el of elements) {
+  if (el.type === 'node') nodes.set(el.id, el);
+  else if (el.type === 'way') ways.set(el.id, el);
+}
 
 const ringOf = (ids) => (ids || []).map((id) => nodes.get(id)).filter(Boolean).map(toLocal);
 
@@ -45,6 +67,7 @@ const out = {
   center: { lat: LAT, lon: LON },
   half: HALF,
   halfZ: HALFZ,
+  bounds: { minX: MIN_X, maxX: MAX_X, minZ: MIN_Z, maxZ: MAX_Z },
   citadelPoly: null,
   buildings: [],
   parts: [],
@@ -58,7 +81,7 @@ const out = {
   parks: [],
 };
 
-for (const el of raw.elements) {
+for (const el of elements) {
   const t = el.tags || {};
   if (el.type === 'node') {
     const p = toLocal(el);
@@ -96,6 +119,7 @@ for (const el of raw.elements) {
         layer: parseInt(t.layer || '0', 10) || 0,
         area: t.area === 'yes',
         surface: t.surface || null,
+        name: t.name || null,
       });
     } else if (t.waterway || t.natural === 'water') {
       out.water.push({ pts, line: !!t.waterway, width: parseFloat(t.width) || null });
@@ -105,7 +129,7 @@ for (const el of raw.elements) {
   } else if (el.type === 'relation' && el.members) {
     for (const m of el.members) {
       if (m.role !== 'outer' || m.type !== 'way') continue;
-      const w = raw.elements.find((x) => x.type === 'way' && x.id === m.ref);
+      const w = ways.get(m.ref);
       if (!w) continue;
       const pts = ringOf(w.nodes);
       if (pts.length < 3) continue;
@@ -116,9 +140,11 @@ for (const el of raw.elements) {
   }
 }
 
-// IGN BD TOPO heights
+// IGN BD TOPO heights across the full Citadelle + Besançon downtown bbox
 try {
-  const ignUrl = `https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=BDTOPO_V3:batiment&SRSNAME=CRS:84&BBOX=${LON - dLon},${LAT - dLat},${LON + dLon},${LAT + dLat},CRS:84&OUTPUTFORMAT=application/json&COUNT=5000`;
+  const minLon = toLon(MIN_X), maxLon = toLon(MAX_X);
+  const minLat = toLat(MAX_Z), maxLat = toLat(MIN_Z);
+  const ignUrl = `https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=BDTOPO_V3:batiment&SRSNAME=CRS:84&BBOX=${minLon.toFixed(6)},${minLat.toFixed(6)},${maxLon.toFixed(6)},${maxLat.toFixed(6)},CRS:84&OUTPUTFORMAT=application/json&COUNT=5000`;
   console.log('→ Fetching IGN BD TOPO WFS...');
   const ignRes = await fetch(ignUrl, { headers: { 'User-Agent': UA } });
   if (ignRes.ok) {
