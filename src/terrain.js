@@ -125,9 +125,22 @@ const VERT_CHUNK = /* glsl */`
 
 const isSurface = (m) => m.isMeshStandardMaterial || m.isMeshBasicMaterial || m.isMeshLambertMaterial || m.isMeshPhongMaterial;
 function applyTerrain(shader, k) {
-  if (!shader.vertexShader.includes('#include <project_vertex>')) return;
-  shader.uniforms.tTerrain = U.tTerrain; shader.uniforms.uTerrain = U.uTerrain; shader.uniforms.uTerrainK = { value: k };
-  shader.vertexShader = 'uniform sampler2D tTerrain;\nuniform vec4 uTerrain;\nuniform float uTerrainK;\n' + shader.vertexShader.replace('#include <project_vertex>', VERT_CHUNK);
+  if (shader.vertexShader.includes('#include <project_vertex>')) {
+    shader.uniforms.tTerrain = U.tTerrain; shader.uniforms.uTerrain = U.uTerrain; shader.uniforms.uTerrainK = { value: k };
+    shader.vertexShader = 'uniform sampler2D tTerrain;\nuniform vec4 uTerrain;\nuniform float uTerrainK;\n' + shader.vertexShader.replace('#include <project_vertex>', VERT_CHUNK);
+  } else if (shader.vertexShader.includes('mvPosition = modelViewMatrix * mvPosition;')) {
+    shader.uniforms.tTerrain = U.tTerrain; shader.uniforms.uTerrain = U.uTerrain; shader.uniforms.uTerrainK = { value: k };
+    shader.vertexShader = 'uniform sampler2D tTerrain;\nuniform vec4 uTerrain;\nuniform float uTerrainK;\n' + shader.vertexShader.replace(
+      'mvPosition = modelViewMatrix * mvPosition;',
+      `vec4 tWorld = modelMatrix * mvPosition;
+      mvPosition = modelViewMatrix * mvPosition;
+      if ( uTerrainK > 0.5 ) {
+        float tOff = texture2D( tTerrain, (tWorld.xz + uTerrain.xy) / uTerrain.zw ).r;
+        tOff *= 1.0 - clamp( max( max( abs( tWorld.x ) - uTerrain.x, abs( tWorld.z ) - uTerrain.y ), 0.0 ) / 20.0, 0.0, 1.0 );
+        mvPosition.xyz += ( viewMatrix * vec4( 0.0, tOff, 0.0, 0.0 ) ).xyz;
+      }`
+    );
+  }
 }
 // Default for every material without its own onBeforeCompile: terrain code with K from PATCHED (see above)
 THREE.Material.prototype.onBeforeCompile = function (shader) {

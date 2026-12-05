@@ -5,7 +5,7 @@ import { seeded } from '../rng.js';
 import { Collision } from '../collision.js';
 import { NavGrid } from '../nav.js';
 import { Levels } from '../levels.js';
-import { stitchRings } from '../island.js';
+import { computeIsland, stitchRings } from '../island.js';
 import { preparePassages, cutIntervals, insideRuns, distToPassage } from '../passage.js';
 import { createArchitecture, BAY_W } from '../architecture.js';
 import { createInteriors } from '../interiors.js';
@@ -20,7 +20,7 @@ import { makePerkMachine, makeAmmoStation, makeWallBuy, addPosts, makeMysteryBox
 import { buildCitadelleBasements } from './basements.js';
 import { createCitadelleMaterials, createStaticBatcher } from './materials.js';
 import { buildCitadelleDecorations } from './decorations.js';
-import { DOWNTOWN_POLY, RAMP_PATH, buildDowntownAndUpgrades } from './downtown.js';
+import { BESANCON_BRIDGES, stampBridgeStubsIntoIsland, RAMP_PATH, buildDowntownAndUpgrades } from './downtown.js';
 import { installCustomTerrain, terrainY, patchObject, tessellate } from '../terrain.js';
 
 // =====================================================================
@@ -110,7 +110,7 @@ function rippleNormalMap() {
   return t;
 }
 
-const NAV_CELL = 0.75, NAV_MARGIN = 0.44;
+const NAV_CELL = 1.0, NAV_MARGIN = 0.56;
 const PASSAGE_H = 3.6;
 
 export async function buildCitadelleWorld(scene, renderer) {
@@ -135,16 +135,33 @@ export async function buildCitadelleWorld(scene, renderer) {
 
   const citadelPoly = cleanRing(data.citadelPoly || [[-250, -250], [250, -250], [250, 250], [-250, 250]]);
   const inCitadel = (x, z) => pointInPoly(x, z, citadelPoly);
-  const inDowntown = (x, z) => pointInPoly(x, z, DOWNTOWN_POLY);
-  const inPlayable = (x, z) => inCitadel(x, z) || inDowntown(x, z);
 
-  // Install smooth Besançon multi-elevation heightmap:
-  // Citadelle plateau = y = 0.0 m (completely flat so basements/stairs stay exact),
-  // hillside ramp descending over dCit in [4 m .. 95 m] down to Centre-Ville en contre-bas = y = -16.0 m!
+  // Natural island flood-fill delimited by Le Doubs river loop + short neck seal south of Citadelle
+  const islandWater = [
+    ...data.water,
+    { line: true, width: 22, pts: [[-160, 285], [60, 295], [380, 250]] },
+  ];
+  const isl = computeIsland({ half: halfX, halfZ, water: islandWater }, -542, -585, 3);
+  stampBridgeStubsIntoIsland(isl);
+  const inBoucle = (x, z) => {
+    const i = Math.floor((x + isl.hx) / isl.cell), j = Math.floor((z + isl.hz) / isl.cell);
+    return i >= 0 && j >= 0 && i < isl.nx && j < isl.nz && isl.island[j * isl.nx + i] === 1;
+  };
+  const inRawWater = (x, z) => {
+    const i = Math.floor((x + isl.hx) / isl.cell), j = Math.floor((z + isl.hz) / isl.cell);
+    return i >= 0 && j >= 0 && i < isl.nx && j < isl.nz && isl.rawWater[j * isl.nx + i] === 1;
+  };
+  const inPlayable = (x, z) => inCitadel(x, z) || inBoucle(x, z);
+
+  // Install Besançon multi-elevation heightmap:
+  // Citadelle plateau = 0.0 m (flat for exact basements/stairs),
+  // monotonic downhill ramp along Rue des Fusillés (0 -> -16 m),
+  // steep rocky cliff around other Citadelle flanks (0 -> -16 m over 42 m),
+  // entire Boucle = -16.0 m, sunken Doubs riverbed = -18.8 m (below WATER_Y = -17.4 m)!
   const DOWNTOWN_Y = CONFIG.citadelle.downtownY ?? -16.0;
   const WATER_Y = CONFIG.citadelle.waterY ?? -17.4;
   {
-    const thX = Math.max(halfX + 60, 680), thZ = Math.max(halfZ + 60, 800), tCell = 4;
+    const thX = Math.max(halfX + 80, 1600), thZ = Math.max(halfZ + 80, 1600), tCell = 6;
     const tNx = Math.round((thX * 2) / tCell), tNz = Math.round((thZ * 2) / tCell);
     const th = new Float32Array(tNx * tNz);
     const smooth = (t) => t * t * (3 - 2 * t);
@@ -152,13 +169,20 @@ export async function buildCitadelleWorld(scene, renderer) {
       const q = citadelPoly[(i + 1) % citadelPoly.length];
       return [p[0], p[1], q[0], q[1]];
     });
-    // Monotonic downhill ramp profile along Rue des Fusillés from Porte de la Ville (0m) to Quartier Saint-Jean (-16m)
     const rampPts = [[-238.5, -205.7], ...RAMP_PATH.slice(3, 8)];
     const rampCum = [0];
     for (let i = 1; i < rampPts.length; i++) {
       rampCum.push(rampCum[i - 1] + Math.hypot(rampPts[i][0] - rampPts[i - 1][0], rampPts[i][1] - rampPts[i - 1][1]));
     }
     const rampTotal = rampCum[rampCum.length - 1] || 1;
+    const onBridgeHead = (x, z) => BESANCON_BRIDGES.some((br) => {
+      const [ax, az] = br.a, [bx, bz] = br.b;
+      const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz) || 1;
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (len * len)));
+      const s = t * len;
+      if (s > (br.cutoffS ?? 20) + 4) return false;
+      return Math.hypot(x - (ax + dx * t), z - (az + dz * t)) < br.w * 0.5 + 5;
+    });
     for (let iz = 0; iz < tNz; iz++) {
       const z = (iz + 0.5) * tCell - thZ;
       for (let ix = 0; ix < tNx; ix++) {
@@ -170,25 +194,30 @@ export async function buildCitadelleWorld(scene, renderer) {
           const d = distToSeg(x, z, e[0], e[1], e[2], e[3]);
           if (d < dMin) dMin = d;
         }
-        const baseY = DOWNTOWN_Y * smooth(Math.max(0, Math.min(1, (dMin - 4) / 91)));
-        // Project onto downhill ramp corridor for a silky monotonic descent
-        let bestD = Infinity, bestArc = 0;
-        for (let i = 0; i < rampPts.length - 1; i++) {
-          const ax = rampPts[i][0], az = rampPts[i][1];
-          const bx = rampPts[i + 1][0], bz = rampPts[i + 1][1];
-          const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
-          const t = l2 > 1e-6 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2)) : 0;
-          const d = Math.hypot(x - (ax + dx * t), z - (az + dz * t));
-          if (d < bestD) { bestD = d; bestArc = rampCum[i] + t * Math.sqrt(l2); }
-        }
+        const baseY = DOWNTOWN_Y * smooth(Math.max(0, Math.min(1, (dMin - 3) / 42)));
         let y = baseY;
-        if (bestD < 36) {
-          const u = Math.max(0, Math.min(1, bestArc / rampTotal));
-          const rampY = DOWNTOWN_Y * smooth(u);
-          const wCorridor = smooth(Math.max(0, Math.min(1, 1 - (bestD - 10) / 26)));
-          const wWall = smooth(Math.max(0, Math.min(1, (dMin - 2) / 10)));
-          const w = wCorridor * wWall;
-          y = baseY * (1 - w) + rampY * w;
+        if (x > -320 && x < 20 && z > -440 && z < -180) {
+          let bestD = Infinity, bestArc = 0;
+          for (let i = 0; i < rampPts.length - 1; i++) {
+            const ax = rampPts[i][0], az = rampPts[i][1];
+            const bx = rampPts[i + 1][0], bz = rampPts[i + 1][1];
+            const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
+            const t = l2 > 1e-6 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2)) : 0;
+            const d = Math.hypot(x - (ax + dx * t), z - (az + dz * t));
+            if (d < bestD) { bestD = d; bestArc = rampCum[i] + t * Math.sqrt(l2); }
+          }
+          if (bestD < 36) {
+            const u = Math.max(0, Math.min(1, bestArc / rampTotal));
+            const rampY = DOWNTOWN_Y * smooth(u);
+            const wCorridor = smooth(Math.max(0, Math.min(1, 1 - (bestD - 10) / 26)));
+            const wWall = smooth(Math.max(0, Math.min(1, (dMin - 2) / 10)));
+            const w = wCorridor * wWall;
+            y = baseY * (1 - w) + rampY * w;
+          }
+        }
+        // Carve sunken riverbed for Le Doubs & Bassin de la Gare d'Eau (keep bridgehead approaches flush!)
+        if (!inBoucle(x, z) && inRawWater(x, z) && !onBridgeHead(x, z)) {
+          y = Math.min(y, WATER_Y - 1.4);
         }
         th[iz * tNx + ix] = y;
       }
@@ -203,18 +232,19 @@ export async function buildCitadelleWorld(scene, renderer) {
   const lightSources = [];
   const props = createProps();
 
-  // ------------------------------------------------------------------ 1. Ground & Hillside Backdrop
-  const GROUND_W = halfX * 2 + 80, GROUND_H = halfZ * 2 + 80, GROUND_TILE = 2.2;
+  // ------------------------------------------------------------------ 1. Ground & Le Doubs River
+  const GROUND_W = halfX * 2 + 80, GROUND_H = halfZ * 2 + 80, GROUND_TILE = 2.4;
   const groundMat = new THREE.MeshStandardMaterial({
     map: cobble.map, normalMap: cobble.normalMap, roughnessMap: cobble.roughnessMap,
     color: 0x938d7e, normalScale: new THREE.Vector2(1.2, 1.2), roughness: 0.92,
   });
-  let groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(GROUND_W, GROUND_H, 110, 120), groundMat);
+  let groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(GROUND_W, GROUND_H, 128, 128), groundMat);
   {
     const uv = groundMesh.geometry.attributes.uv;
     for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * GROUND_W) / GROUND_TILE, (uv.getY(i) * GROUND_H) / GROUND_TILE);
     groundMesh.rotation.x = -Math.PI / 2;
     groundMesh.receiveShadow = true;
+    groundMesh.frustumCulled = false;
     scene.add(groundMesh);
   }
   const cutGroundHoles = (polys) => {
@@ -223,20 +253,20 @@ export async function buildCitadelleWorld(scene, renderer) {
     const shape = new THREE.Shape([[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(([x, y]) => new THREE.Vector2(x, y)));
     for (const poly of polys) shape.holes.push(new THREE.Path(poly.map(([x, z]) => new THREE.Vector2(x, -z))));
     let geo = new THREE.ShapeGeometry(shape);
-    geo = tessellate(geo, 14);
+    geo = tessellate(geo, 24);
     const pos = geo.attributes.position, uv = geo.attributes.uv;
     for (let i = 0; i < uv.count; i++) uv.setXY(i, (pos.getX(i) + hw) / GROUND_TILE, (pos.getY(i) + hh) / GROUND_TILE);
     groundMesh.geometry.dispose();
     groundMesh.geometry = geo;
   };
 
-  // Water (Doubs river loop at valley floor elevation, fixed horizontal plane)
+  // Water: Le Doubs river loop, Canal & Bassin de la Gare d'Eau (polygons + continuous river ribbons at WATER_Y)
   let waterNormal = null;
   {
     waterNormal = rippleNormalMap();
     waterNormal.repeat.set(1 / 6, 1 / 6);
     const waterMat = new THREE.MeshStandardMaterial({
-      color: 0x0f2a3c, roughness: 0.08, metalness: 0.6, normalMap: waterNormal, normalScale: new THREE.Vector2(0.6, 0.6),
+      color: 0x0f2d42, roughness: 0.08, metalness: 0.58, normalMap: waterNormal, normalScale: new THREE.Vector2(0.65, 0.65),
       side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     });
     const pos = [], idx = [], uvs = [];
@@ -247,14 +277,25 @@ export async function buildCitadelleWorld(scene, renderer) {
       idx.push(base, base + 2, base + 1);
     };
     for (const w of data.water) {
-      if (w.line) continue;
-      const pts = cleanRing(w.pts);
-      if (pts.length < 3) continue;
-      try {
-        for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(pts.map(([x, z]) => new THREE.Vector2(x, z)), [])) {
-          addTri(pts[a], pts[b], pts[c]);
+      if (!w.line) {
+        const pts = cleanRing(w.pts);
+        if (pts.length < 3) continue;
+        try {
+          for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(pts.map(([x, z]) => new THREE.Vector2(x, z)), [])) {
+            addTri(pts[a], pts[b], pts[c]);
+          }
+        } catch {}
+      } else if (w.pts?.length >= 2) {
+        const hw = (w.width || 16) * 0.5;
+        for (let k = 0; k + 1 < w.pts.length; k++) {
+          const [ax, az] = w.pts[k], [bx, bz] = w.pts[k + 1];
+          const dx = bx - ax, dz = bz - az, l = Math.hypot(dx, dz);
+          if (l < 0.2) continue;
+          const nx = (-dz / l) * hw, nz = (dx / l) * hw;
+          addTri([ax + nx, az + nz], [ax - nx, az - nz], [bx - nx, bz - nz]);
+          addTri([ax + nx, az + nz], [bx - nx, bz - nz], [bx + nx, bz + nz]);
         }
-      } catch {}
+      }
     }
     if (pos.length) {
       const wg = new THREE.BufferGeometry();
@@ -264,6 +305,7 @@ export async function buildCitadelleWorld(scene, renderer) {
       wg.computeVertexNormals();
       const wm = new THREE.Mesh(wg, waterMat);
       wm.userData.noTerrain = true;
+      wm.frustumCulled = false;
       wm.receiveShadow = true;
       scene.add(wm);
     }
@@ -275,17 +317,26 @@ export async function buildCitadelleWorld(scene, renderer) {
   const blds = [];
   const bgBlds = [];
   for (const b of data.buildings || []) {
-    if (b.tags?.wall === 'no') continue;
+    const bt = b.tags || {};
+    if (bt.wall === 'no' || bt.building === 'roof' || bt.building === 'bridge' || bt.building === 'carport') continue;
+    if (parseFloat(bt.min_height || '0') >= 2.2 || parseFloat(bt['building:min_level'] || '0') >= 1) continue;
     // Porte Noire is rendered as a bespoke walkable Gallo-Roman triumphal arch in downtown.js
     if ((b.name || '').toLowerCase().includes('porte noire')) continue;
+    const h = b.ignH ?? b.h ?? 9.5;
+    if (h < 1.2) continue;
     const pts = cleanRing(b.pts);
     if (pts.length < 3 || Math.abs(polyArea(pts)) < 18) continue;
     const cx = pts.reduce((s, p) => s + p[0], 0) / pts.length;
     const cz = pts.reduce((s, p) => s + p[1], 0) / pts.length;
     if (inPlayable(cx, cz)) {
-      blds.push({ ...b, pts, cx, cz, h: b.ignH ?? b.h ?? 9.5, inCitadel: inCitadel(cx, cz) });
-    } else {
-      bgBlds.push({ ...b, pts, cx, cz, h: b.ignH ?? b.h ?? 9.5 });
+      blds.push({ ...b, pts, cx, cz, h, inCitadel: inCitadel(cx, cz) });
+    } else if (cx > -1430 && cx < 390 && cz > -1440 && cz < 320) {
+      // Keep opposite-bank waterfront skyline across Le Doubs (within ~95 m of the Boucle) without wasting draw calls on distant suburbs
+      let nearRiver = false;
+      for (const [ox, oz] of [[90, 0], [-90, 0], [0, 90], [0, -90], [65, 65], [-65, 65], [65, -65], [-65, -65]]) {
+        if (inBoucle(cx + ox, cz + oz)) { nearRiver = true; break; }
+      }
+      if (nearRiver) bgBlds.push({ ...b, pts, cx, cz, h });
     }
   }
 
@@ -468,8 +519,8 @@ export async function buildCitadelleWorld(scene, renderer) {
       const [ax, az] = w.pts[i], [bx, bz] = w.pts[i + 1];
       const mx = (ax + bx) / 2, mz = (az + bz) / 2;
       if (!inPlayable(mx, mz)) continue;
-      // Keep downtown streets open: skip minor OSM private courtyard walls outside Citadelle (keep city_wall & retaining_wall)
-      if (!inCitadel(mx, mz) && w.kind === 'wall') continue;
+      // Keep Boucle quays & bridges open (marching-squares renders clean 1.15 m riverfront quay parapets along Le Doubs)
+      if (!inCitadel(mx, mz)) continue;
       const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz);
       if (len < 0.4) continue;
       const cuts = internalWallCuts(ax, az, bx, bz);
@@ -512,12 +563,65 @@ export async function buildCitadelleWorld(scene, renderer) {
       }
     }
   }
-  rampartBatch.build(rampartGroup, {
+
+  // Marching-squares riverfront quay parapets along Le Doubs & Bassin de la Gare d'Eau (100% visible, zero invisible walls!)
+  {
+    const { cell, nx, nz, hx, hz } = isl;
+    const val = (i, j) => (i >= 0 && j >= 0 && i < nx && j < nz && isl.island[j * nx + i] === 1 ? 1 : 0);
+    const isWaterCell = (i, j) => i < 0 || j < 0 || i >= nx || j >= nz || isl.rawWater[j * nx + i] === 1;
+    const SEGS = {
+      1: [['L', 'B']], 2: [['B', 'R']], 3: [['L', 'R']], 4: [['T', 'R']], 5: [['L', 'T'], ['B', 'R']],
+      6: [['T', 'B']], 7: [['L', 'T']], 8: [['L', 'T']], 9: [['T', 'B']], 10: [['T', 'R'], ['L', 'B']],
+      11: [['T', 'R']], 12: [['L', 'R']], 13: [['B', 'R']], 14: [['L', 'B']],
+    };
+    for (let j = -1; j < nz; j++) {
+      for (let i = -1; i < nx; i++) {
+        const a = val(i, j), b = val(i + 1, j), c = val(i + 1, j + 1), d = val(i, j + 1);
+        const k = a * 8 + b * 4 + c * 2 + d;
+        if (k === 0 || k === 15) continue;
+        const x0 = (i + 0.5) * cell - hx, z0 = (j + 0.5) * cell - hz, x1 = x0 + cell, z1 = z0 + cell;
+        const P = { T: [(x0 + x1) / 2, z0], R: [x1, (z0 + z1) / 2], B: [(x0 + x1) / 2, z1], L: [x0, (z0 + z1) / 2] };
+        const water = (!a && isWaterCell(i, j)) || (!b && isWaterCell(i + 1, j)) || (!c && isWaterCell(i + 1, j + 1)) || (!d && isWaterCell(i, j + 1));
+        for (const [u, v] of SEGS[k]) {
+          const [ax, az] = P[u], [bx, bz] = P[v];
+          const mx = (ax + bx) * 0.5, mz = (az + bz) * 0.5;
+          if (inCitadel(mx, mz)) continue;
+          const len = Math.hypot(bx - ax, bz - az);
+          if (len < 0.2) continue;
+          const ry = -Math.atan2(bz - az, bx - ax);
+          if (water) {
+            // Visible Besançon limestone river quay parapet (1.15 m tall — bullets fire cleanly over it!)
+            collision.addSegment(ax, az, bx, bz, 1.15, -0.25, 'wall');
+            rampartBatch.box(mats.rampart, mx, 0.56, mz, len + 0.3, 1.12, 0.5, ry, 2.4);
+            rampartBatch.box(mats.coping, mx, 1.16, mz, len + 0.35, 0.16, 0.6, ry, 2.2);
+          } else {
+            // Visible military quarantine barrier on non-water edges (e.g. south Citadelle neck)
+            collision.addSegment(ax, az, bx, bz, 3.0, -0.25, 'wall');
+            rampartBatch.box(mats.coping, mx, 0.55, mz, len + 0.25, 1.1, 0.58, ry, 2.4);
+            rampartBatch.box(mats.iron, mx, 1.85, mz, len + 0.25, 1.5, 0.14, ry);
+          }
+        }
+      }
+    }
+    // Tall collision segment across each mid-bridge quarantine checkpoint (matches the visible steel gate in downtown.js)
+    for (const br of BESANCON_BRIDGES) {
+      const [ax, az] = br.a, [bx, bz] = br.b;
+      const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz) || 1;
+      const ux = dx / len, uz = dz / len, px = -uz, pz = ux;
+      const cs = br.cutoffS ?? Math.min(len * 0.35, 22);
+      const qx = ax + ux * cs, qz = az + uz * cs;
+      const hw = br.w * 0.5;
+      collision.addSegment(qx - px * hw, qz - pz * hw, qx + px * hw, qz + pz * hw, 3.2, -0.25, 'wall');
+    }
+  }
+
+  const rampartMeshes = rampartBatch.build(rampartGroup, {
     castShadowMats: new Set([mats.rampart]),
     receiveShadowMats: new Set([mats.rampart, mats.coping]),
   });
+  for (const m of rampartMeshes) m.frustumCulled = false;
 
-  // ------------------------------------------------------------------ 4. Citadelle & Centre-Ville Buildings + Key Buildings + Interiors
+  // ------------------------------------------------------------------ 4. Citadelle & La Boucle Buildings + Key Buildings + Interiors
   // Cut building facades ONLY for true under-building passages (never random footpath cuts into non-room hollow buildings!)
   const cutsAt = (ax, az, bx, bz) => {
     const len = Math.hypot(bx - ax, bz - az);
@@ -539,10 +643,10 @@ export async function buildCitadelleWorld(scene, renderer) {
     const cx = pts.reduce((s, p) => s + p[0], 0) / pts.length;
     const cz = pts.reduce((s, p) => s + p[1], 0) / pts.length;
     const onCitadel = inCitadel(cx, cz);
-    // Only allow interiors on flat Citadelle plateau OR flat downtown Besançon (skip sloped hillside buildings; keep downtown selective for perf)
+    // Only allow interiors on flat Citadelle plateau OR flat downtown Besançon (keep Boucle selective so draw calls & RAM stay well under budget)
     if (!onCitadel) {
       if (terrainY(cx, cz) > DOWNTOWN_Y + 0.8) return null;
-      if (area < 150 || area > 620 || dHash(cx, cz) > 0.16) return null;
+      if (area < 180 || area > 580 || dHash(cx, cz) > 0.045) return null;
     }
     for (let i = 0; i < pts.length; i++) {
       const [ax, az] = pts[i], [bx, bz] = pts[(i + 1) % pts.length];
@@ -630,7 +734,7 @@ export async function buildCitadelleWorld(scene, renderer) {
     });
     if (door) roomQueue.push({ pts, edgeCuts, door });
   }
-  doorTrimBatch.build(scene, { receiveShadowMats: new Set([mats.coping]) });
+  for (const dm of doorTrimBatch.build(scene, { receiveShadowMats: new Set([mats.coping]) })) dm.frustumCulled = false;
   for (const q of roomQueue) interiors.addRoom(q.pts, q.edgeCuts, q.door);
   keyBuildings.prepare();
 
@@ -690,6 +794,7 @@ export async function buildCitadelleWorld(scene, renderer) {
       const m = new THREE.Mesh(g, passMat);
       m.matrixAutoUpdate = false;
       m.updateMatrix();
+      m.frustumCulled = false;
       m.castShadow = m.receiveShadow = true;
       scene.add(m);
 
@@ -710,39 +815,50 @@ export async function buildCitadelleWorld(scene, renderer) {
           portalBatch.box(mats.neonAmber, endPt[0], PASSAGE_H + 0.02, endPt[1], hw * 2 - 0.15, 0.05, 0.12, ry);
         }
       }
-      portalBatch.build(scene, { receiveShadowMats: new Set([mats.coping]) });
+      for (const pm of portalBatch.build(scene, { receiveShadowMats: new Set([mats.coping]) })) pm.frustumCulled = false;
     }
   }
 
   // Set finite y0 = -0.25 on ALL surface collision segments before adding underground basements!
   for (const s of collision.segs) if (s.y0 === -Infinity) s.y0 = -0.25;
 
-  // ------------------------------------------------------------------ 5. Trees (filtered clear of stairwell holes & buildings)
+  // ------------------------------------------------------------------ 5. Trees (fixed th field so every trunk collision has a real visible tree!)
   const treesList = [];
   for (const [tx, tz] of data.trees || []) {
-    if (!inPlayable(tx, tz) || insideBuilding(tx, tz)) continue;
+    if (!inPlayable(tx, tz) || inRawWater(tx, tz) || insideBuilding(tx, tz)) continue;
     // Skip trees near stairwell holes
     if (Math.hypot(tx + 47, tz + 99) < 12 || Math.hypot(tx - 91, tz - 44) < 10 || Math.hypot(tx - 75, tz - 106) < 10) continue;
-    treesList.push({ x: tx, z: tz, h: 7 + rnd() * 5, r: 2.2 + rnd() * 1.1 });
+    if (treesList.some((o) => Math.hypot(o.x - tx, o.z - tz) < 3.5)) continue;
+    treesList.push({ x: tx, z: tz, th: 2.3 + rnd() * 1.4 });
     collision.addCircle(tx, tz, 0.35, 4, -0.25, 'prop');
+    if (treesList.length >= 650) break;
   }
   const barkMat = new THREE.MeshStandardMaterial({ map: barkP.map, normalMap: barkP.normalMap, color: 0x6b5c4d, roughness: 0.95 });
   const treesApi = createTrees(scene, treesList, barkMat);
+  {
+    const origSetMode = treesApi.setMode.bind(treesApi);
+    treesApi.setMode = (mode) => {
+      origSetMode(mode);
+      patchObject(treesApi.group);
+    };
+  }
 
-  // Street lamps & tactical neon beacons across Citadelle & Besançon Centre-Ville (batched static GPU-only meshes)
+  // Street lamps & tactical neon beacons across Citadelle & La Boucle (batched static GPU-only meshes)
   const lampGroup = new THREE.Group();
   lampGroup.name = 'citadelle_lamps_props';
   scene.add(lampGroup);
   const lampBatch = createStaticBatcher();
   const lampCoords = [];
   for (const [lx, lz] of data.lamps || []) {
-    if (!inPlayable(lx, lz) || insideBuilding(lx, lz)) continue;
+    if (!inPlayable(lx, lz) || inRawWater(lx, lz) || insideBuilding(lx, lz)) continue;
+    if (lampCoords.length >= 420) break;
     lampCoords.push([lx, lz, false]);
   }
-  // Key tactical courtyard & downtown lanterns with subtle cyan beacon ring
+  // Key tactical courtyard & Boucle lanterns with subtle cyan beacon ring
   for (const [lx, lz] of [
     [-120, -188], [-115, -110], [-30, -90], [45, -15], [76, 48], [66, 94], [135, 180], [105, 210],
     [-153, -295], [-180, -409], [-268, -486], [-314, -528], [-542, -585],
+    [-710, -840], [-830, -1080], [-1040, -640], [-1080, -340],
   ]) {
     if (!insideBuilding(lx, lz)) lampCoords.push([lx, lz, true]);
   }
@@ -770,7 +886,7 @@ export async function buildCitadelleWorld(scene, renderer) {
     lampBatch.box(mats.iron, cx + Math.cos(rot) * 1.55, 0.96, cz - Math.sin(rot) * 1.55, 1.0, 0.08, 1.0, rot + 0.12);
     collision.addBox(cx, cz, 2.5, 0.9, -rot, 1.15, -0.25, 'prop');
   }
-  lampBatch.build(lampGroup, { receiveShadowMats: new Set([mats.sandbag, mats.wood]) });
+  for (const lm of lampBatch.build(lampGroup, { receiveShadowMats: new Set([mats.sandbag, mats.wood]) })) lm.frustumCulled = false;
 
   // ------------------------------------------------------------------ 6. Doors & Basements
   const addDoor = (d) => { const id = doors.length; d.id = id; if (!d.points) d.points = d.hit || []; doors.push(d); return id; };
@@ -783,8 +899,9 @@ export async function buildCitadelleWorld(scene, renderer) {
   basements.root.traverse((o) => { o.userData.noTerrain = true; });
   cutGroundHoles(levels.holePolys);
 
-  // Render green lawns AFTER ground holes are cut, subtracting every stairwell opening and tessellating for hillside slope
+  // Render green parks & lawns AFTER ground holes are cut (only genuine greenery, never landuse=residential!)
   {
+    const GREEN_KINDS = new Set(['park', 'garden', 'grass', 'meadow', 'forest', 'village_green', 'recreation_ground', 'pitch', 'playground']);
     const holeBoxes = (levels.holePolys || []).map((poly) => {
       let hx0 = Infinity, hx1 = -Infinity, hz0 = Infinity, hz1 = -Infinity;
       for (const [x, z] of poly) {
@@ -831,6 +948,7 @@ export async function buildCitadelleWorld(scene, renderer) {
     const grassMat = new THREE.MeshStandardMaterial({ color: 0x263423, roughness: 0.96, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
     const pos = [], idx = [];
     for (const pk of data.parks || []) {
+      if (!GREEN_KINDS.has(pk.kind)) continue;
       const pts = cleanRing(pk.pts);
       if (pts.length < 3) continue;
       const cx = pts.reduce((s, p) => s + p[0], 0) / pts.length, cz = pts.reduce((s, p) => s + p[1], 0) / pts.length;
@@ -850,28 +968,32 @@ export async function buildCitadelleWorld(scene, renderer) {
       let gg = new THREE.BufferGeometry();
       gg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
       gg.setIndex(idx);
-      gg = tessellate(gg, 14);
+      gg = tessellate(gg, 22);
       gg.computeVertexNormals();
       const gm = new THREE.Mesh(gg, grassMat);
+      gm.frustumCulled = false;
       gm.receiveShadow = true;
       scene.add(gm);
     }
   }
 
-  // Render stone surface walkways & downtown streets AFTER ground holes are cut so no path ribbon bridges across stairwell openings
+  // Render stone surface walkways & Boucle streets AFTER ground holes are cut (skip bridges, rendered in 3D by downtown.js)
   {
     const pathMat = new THREE.MeshStandardMaterial({ color: 0x6f6a5f, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     const pos = [], idx = [];
     const inAnyHole = (x, z) => levels.inHole(x, z);
     for (const r of surfacePaths) {
-      const hw = Math.max(1.1, (r.width || (r.type === 'service' || r.type === 'living_street' || r.type === 'residential' || r.type === 'secondary' ? 4.4 : 2.8)) / 2);
+      if (r.bridge) continue;
+      const hw = Math.max(1.1, (r.width || (r.type === 'service' || r.type === 'living_street' || r.type === 'residential' || r.type === 'secondary' || r.type === 'tertiary' ? 4.4 : 2.8)) / 2);
       for (let i = 0; i < r.pts.length - 1; i++) {
         const [ax, az] = r.pts[i], [bx, bz] = r.pts[i + 1];
         if (!inPlayable(ax, az) && !inPlayable(bx, bz)) continue;
+        if (inRawWater(ax, az) && inRawWater(bx, bz)) continue;
         const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz);
         if (len < 0.1) continue;
         const nx = (-dz / len) * hw, nz = (dx / len) * hw;
-        const nSteps = Math.max(1, Math.ceil(len / 2.0));
+        const onSlope = ax > -320 && ax < 20 && az > -420 && az < -180;
+        const nSteps = Math.max(1, Math.ceil(len / (onSlope ? 2.5 : 8.0)));
         for (let k = 0; k < nSteps; k++) {
           const t0 = k / nSteps, t1 = (k + 1) / nSteps;
           const p0x = ax + dx * t0, p0z = az + dz * t0;
@@ -894,12 +1016,13 @@ export async function buildCitadelleWorld(scene, renderer) {
       pg.setIndex(idx);
       pg.computeVertexNormals();
       const pm = new THREE.Mesh(pg, pathMat);
+      pm.frustumCulled = false;
       pm.receiveShadow = true;
       scene.add(pm);
     }
   }
 
-  // ------------------------------------------------------------------ 7. Surface NavGrid + Zones (Citadelle 0..7 + Downtown 10..13) + Surface Doors
+  // ------------------------------------------------------------------ 7. Surface NavGrid + Zones (Citadelle 0..7 + Full Boucle 10..17) + Surface Doors
   const carveNav = (b) => {
     const carveSeg = (ax, az, bx, bz, hw) => {
       const ix0 = Math.max(0, nav.cx(Math.min(ax, bx) - hw)), ix1 = Math.min(nav.nx - 1, nav.cx(Math.max(ax, bx) + hw));
@@ -918,8 +1041,8 @@ export async function buildCitadelleWorld(scene, renderer) {
   };
 
   collision.build();
-  const NAV_OX = -610, NAV_OZ = -740, NAV_HX = 460, NAV_HZ = 560;
-  const nav = new NavGrid(NAV_HX, NAV_HZ, collision, polygons, NAV_CELL, NAV_MARGIN, 1500);
+  const NAV_OX = -1340, NAV_OZ = -1370, NAV_HX = 900, NAV_HZ = 850;
+  const nav = new NavGrid(NAV_HX, NAV_HZ, collision, polygons, NAV_CELL, NAV_MARGIN, 2200);
   nav.ox = NAV_OX;
   nav.oz = NAV_OZ;
   nav.segFilter = (it) => collision._blocks(it, 0);
@@ -1033,7 +1156,7 @@ export async function buildCitadelleWorld(scene, renderer) {
 
   // Detect zone boundaries and build surface gates (with recursive fitInto + diagonal pinhole sealing)
   const doorPts = [];
-  const gateBatch = createGateBatch(scene);
+  const gateBatch = createGateBatch(scene, 480);
   {
     const NO_EDGE = -2;
     const groups = new Map();
@@ -1089,7 +1212,7 @@ export async function buildCitadelleWorld(scene, renderer) {
           const x = nav.worldX(ix) + halfCell, z = nav.worldZ(iz) + halfCell;
           const lo = Math.min(za, zb), hi = Math.max(za, zb), k = lo * 128 + hi;
           if (!diagPairs.has(k)) diagPairs.set(k, []);
-          diagPairs.get(k).push({ x, z, x0: x - ext * 0.6, z0: z + dxSign * ext * 0.6, x1: x + ext * 0.6, z1: z - dxSign * ext * 0.6 });
+          diagPairs.get(k).push({ x, z, x0: x - ext * 0.9, z0: z + dxSign * ext * 0.9, x1: x + ext * 0.9, z1: z - dxSign * ext * 0.9 });
         };
         checkPair(i00, i11, 1);
         checkPair(i10, i01, -1);
@@ -1112,7 +1235,7 @@ export async function buildCitadelleWorld(scene, renderer) {
           dev = Math.max(dev, Math.abs(-(x - mx) * uz + (z - mz) * ux));
         }
         if (cl.length === 1 || dev <= 1.15) {
-          const e = cl.length === 1 ? 0.35 : 0.65;
+          const e = cl.length === 1 ? 0.55 : 0.85;
           out.push({ x0: mx + ux * (s0 - e), z0: mz + uz * (s0 - e), x1: mx + ux * (s1 + e), z1: mz + uz * (s1 + e) });
           return;
         }
@@ -1128,7 +1251,7 @@ export async function buildCitadelleWorld(scene, renderer) {
     const straightPieces = (runs) => {
       const left = runs.slice(), out = [];
       const fit = fitInto(out);
-      const near = (c, r) => Math.min(Math.hypot(c.x0 - r.x0, c.z0 - r.z0), Math.hypot(c.x0 - r.x1, c.z0 - r.z1), Math.hypot(c.x1 - r.x0, c.z1 - r.z0), Math.hypot(c.x1 - r.x1, c.z1 - r.z1)) < 2.2;
+      const near = (c, r) => Math.min(Math.hypot(c.x0 - r.x0, c.z0 - r.z0), Math.hypot(c.x0 - r.x1, c.z0 - r.z1), Math.hypot(c.x1 - r.x0, c.z1 - r.z0), Math.hypot(c.x1 - r.x1, c.z1 - r.z1)) < 2.4;
       while (left.length) {
         const cl = [left.pop()];
         for (let grown = true; grown;) {
@@ -1190,7 +1313,7 @@ export async function buildCitadelleWorld(scene, renderer) {
       sctx.strokeStyle = '#ffd24a'; sctx.lineWidth = 6; sctx.strokeRect(ox + 7, oy + 7, SW - 14, SH_ - 14);
       sctx.restore();
       sctx.textAlign = 'center';
-      sctx.fillStyle = '#00e5ff'; sctx.font = 'bold 18px "Courier New", monospace'; sctx.fillText('SECTEUR CITADELLE · VERROUILLÉ', ox + SW / 2, oy + 38);
+      sctx.fillStyle = '#00e5ff'; sctx.font = 'bold 18px "Courier New", monospace'; sctx.fillText('SECTEUR BESANÇON · VERROUILLÉ', ox + SW / 2, oy + 38);
       sctx.fillStyle = '#fff'; sctx.font = 'bold 31px Arial, sans-serif'; sctx.fillText(label, ox + SW / 2, oy + 84);
       sctx.save();
       sctx.shadowColor = '#ffd24a'; sctx.shadowBlur = 16;
@@ -1202,7 +1325,7 @@ export async function buildCitadelleWorld(scene, renderer) {
         const len = Math.hypot(r.x1 - r.x0, r.z1 - r.z0);
         if (len < 0.3) continue;
         const ux = (r.x1 - r.x0) / len, uz = (r.z1 - r.z0) / len;
-        segs.push(collision.addSegment(r.x0 - ux * 0.45, r.z0 - uz * 0.45, r.x1 + ux * 0.45, r.z1 + uz * 0.45, 3.6, -0.25, 'wall'));
+        segs.push(collision.addSegment(r.x0 - ux * 0.72, r.z0 - uz * 0.72, r.x1 + ux * 0.72, r.z1 + uz * 0.72, 3.6, -0.25, 'wall'));
         for (let s = 0; s <= len; s += 2.5) {
           const px = r.x0 + ux * s, pz = r.z0 + uz * s;
           hit.push({ x: px, z: pz, y: terrainY(px, pz) });
@@ -1229,7 +1352,7 @@ export async function buildCitadelleWorld(scene, renderer) {
       const pairKey = Math.min(g.a, g.b) * 128 + Math.max(g.a, g.b);
       for (const dp of diagPairs.get(pairKey) || []) {
         if (
-          segs.some((s) => distToSeg(dp.x, dp.z, s.ax, s.az, s.bx, s.bz) < 5.0) &&
+          segs.some((s) => distToSeg(dp.x, dp.z, s.ax, s.az, s.bx, s.bz) < 8.0) &&
           !segs.some((s) => distToSeg(dp.x, dp.z, s.ax, s.az, s.bx, s.bz) < nav.margin + 0.35)
         ) {
           segs.push(collision.addSegment(dp.x0, dp.z0, dp.x1, dp.z1, 3.6, -0.25, 'wall'));
@@ -1311,6 +1434,7 @@ export async function buildCitadelleWorld(scene, renderer) {
     g.position.set(x, y, z);
     g.rotation.y = yaw != null ? yaw : Math.atan2(fx - x, fz - z);
     if (isBase) g.traverse((o) => { o.userData.noTerrain = true; });
+    else g.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
     castShadowBiggest(g);
     scene.add(g);
     detailCull.addPoint(g, 2.5);
@@ -1334,6 +1458,7 @@ export async function buildCitadelleWorld(scene, renderer) {
     g.position.set(x, y, z);
     g.rotation.y = rot;
     if (isBase) g.traverse((o) => { o.userData.noTerrain = true; });
+    else g.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
     scene.add(g);
     detailCull.addPoint(g, 2.5);
     collision.addBox(x, z, 2.1, 0.35, -rot, y + 2.3, y - 0.3);
@@ -1383,6 +1508,7 @@ export async function buildCitadelleWorld(scene, renderer) {
     g.position.set(x, y, z);
     g.rotation.y = yaw != null ? yaw : Math.atan2(fx - x, fz - z);
     if (isBase) g.traverse((o) => { o.userData.noTerrain = true; });
+    else g.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
     castShadowBiggest(g);
     scene.add(g);
     if (type !== 'box') {
@@ -1400,7 +1526,7 @@ export async function buildCitadelleWorld(scene, renderer) {
     lightSources.push({ x: x + Math.sin(g.rotation.y) * 1.2, y: y + h + 0.6, z: z + Math.cos(g.rotation.y) * 1.2, color: new THREE.Color(color).getHex(), intensity: 7, dist: 9, box: type === 'box' ? entry : null, basement: isBase });
   };
 
-  // Surface items across Citadelle (0..7) and Besançon Centre-Ville (10..13)
+  // Surface items across Citadelle (0..7) and Full Boucle de Besançon (10..17)
   for (const zi of surfaceZoneIds) {
     const zone = Z.zones[zi];
     if (!seeds[zi]) continue;
@@ -1409,15 +1535,15 @@ export async function buildCitadelleWorld(scene, renderer) {
     for (const item of zone.items || []) {
       const [type, id] = item.split(':');
       if (type === 'station') {
-        const sp = spotIn(zi, 2, start ? 5 : 3, start ? 16 : 32, 6);
+        const sp = spotIn(zi, 2, start ? 5 : 3, start ? 16 : 36, 6);
         if (sp) { const s = addStation(sp[0], sp[1], fx, fz); s.zone = zi; }
       } else if (type === 'wall') {
         const W = CONFIG.weapons[id];
-        const sp = spotIn(zi, 2, start ? 5 : 3, start ? 24 : 36, 5);
+        const sp = spotIn(zi, 2, start ? 5 : 3, start ? 24 : 40, 5);
         addWallBuy(id, W.name, W.price, W.ammoPrice, WALL_COLORS[id] || 0xff8833, sp, fx, fz);
         if (wallWeapons.length) wallWeapons[wallWeapons.length - 1].zone = zi;
       } else {
-        const sp = spotIn(zi, 2, 4, 38, 6);
+        const sp = spotIn(zi, 2, 4, 42, 6);
         addMachine(type, id, sp, zi);
       }
     }
@@ -1486,14 +1612,14 @@ export async function buildCitadelleWorld(scene, renderer) {
     rnd,
   });
 
-  // Build Citadelle Porte de la Ville, belvedere wayfinding & Besançon Centre-Ville historic landmarks + quarantine perimeter
+  // Build Citadelle Porte de la Ville, belvedere wayfinding, full Boucle landmarks & all 7 Doubs bridges
   buildDowntownAndUpgrades({
     scene,
     mats,
     collision,
     lightSources,
     inCitadel,
-    inDowntown,
+    inBoucle,
     insideBuilding,
     inHole: (x, z) => levels.inHole(x, z),
     nearDoorDist: nearestDoorDist,
@@ -1503,6 +1629,7 @@ export async function buildCitadelleWorld(scene, renderer) {
     seeds,
     zoneIndices: downtownZoneIds,
     rnd,
+    downtownY: DOWNTOWN_Y,
   });
 
   // ------------------------------------------------------------------ 9. Finalize Interiors, KeyBuildings, Levels & Nav
@@ -1769,73 +1896,70 @@ export async function buildCitadelleWorld(scene, renderer) {
   sky.scale.setScalar(0.5);
   scene.add(sky);
 
-  // ------------------------------------------------------------------ 13. 2D Map Images (Surface Citadelle + Centre-Ville & Basements)
-  const MAP_SCALE = 0.85;
+  // ------------------------------------------------------------------ 13. 2D Map Images (Full Boucle de Besançon + Citadelle & Basements)
+  const MAP_SCALE = 0.55;
   const surfaceMapImg = (() => {
     const W = Math.round(halfX * 2 * MAP_SCALE), H = Math.round(halfZ * 2 * MAP_SCALE);
     const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
     const ctx = cv.getContext('2d');
     ctx.fillStyle = '#060a12'; ctx.fillRect(0, 0, W, H);
     const toPx = (x, z) => [(x + halfX) * MAP_SCALE, (z + halfZ) * MAP_SCALE];
+    // Rasterize exact playable Boucle island & Le Doubs water from computeIsland()
+    const img = ctx.getImageData(0, 0, W, H), d = img.data;
+    for (let py = 0; py < H; py++) {
+      const wz = py / MAP_SCALE - halfZ;
+      const j = Math.floor((wz + isl.hz) / isl.cell);
+      for (let px = 0; px < W; px++) {
+        const wx = px / MAP_SCALE - halfX;
+        const i = Math.floor((wx + isl.hx) / isl.cell);
+        const o = (py * W + px) * 4;
+        if (i >= 0 && j >= 0 && i < isl.nx && j < isl.nz) {
+          const c = j * isl.nx + i;
+          if (isl.island[c]) { d[o] = 22; d[o + 1] = 32; d[o + 2] = 46; d[o + 3] = 255; }
+          else if (isl.rawWater[c]) { d[o] = 14; d[o + 1] = 62; d[o + 2] = 98; d[o + 3] = 255; }
+        }
+      }
+    }
+    ctx.putImageData(img, 0, 0);
     // Subtle tactical grid
     ctx.strokeStyle = 'rgba(0,229,255,0.04)'; ctx.lineWidth = 1;
-    for (let x = -halfX; x <= halfX; x += 50) { const [px] = toPx(x, 0); ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, H); ctx.stroke(); }
-    for (let z = -halfZ; z <= halfZ; z += 50) { const [, pz] = toPx(0, z); ctx.beginPath(); ctx.moveTo(0, pz); ctx.lineTo(W, pz); ctx.stroke(); }
-    // Doubs river loop
-    for (const w of data.water || []) {
-      if (w.line || !w.pts || w.pts.length < 3) continue;
-      ctx.beginPath();
-      w.pts.forEach(([x, z], idx) => { const [px, pz] = toPx(x, z); if (!idx) ctx.moveTo(px, pz); else ctx.lineTo(px, pz); });
-      ctx.closePath();
-      ctx.fillStyle = 'rgba(14, 52, 82, 0.72)'; ctx.fill();
-    }
-    // Besançon Centre-Ville (lower elevation) playable area
-    ctx.beginPath();
-    DOWNTOWN_POLY.forEach(([x, z], idx) => { const [px, pz] = toPx(x, z); if (!idx) ctx.moveTo(px, pz); else ctx.lineTo(px, pz); });
-    ctx.closePath();
-    ctx.fillStyle = '#131d2b'; ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 178, 70, 0.72)'; ctx.lineWidth = 2.4; ctx.stroke();
+    for (let x = -halfX; x <= halfX; x += 100) { const [px] = toPx(x, 0); ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, H); ctx.stroke(); }
+    for (let z = -halfZ; z <= halfZ; z += 100) { const [, pz] = toPx(0, z); ctx.beginPath(); ctx.moveTo(0, pz); ctx.lineTo(W, pz); ctx.stroke(); }
     // Citadelle plateau (elevated hilltop) with Vauban neon perimeter
     ctx.beginPath();
     citadelPoly.forEach(([x, z], idx) => { const [px, pz] = toPx(x, z); if (!idx) ctx.moveTo(px, pz); else ctx.lineTo(px, pz); });
     ctx.closePath();
-    ctx.fillStyle = '#202938'; ctx.fill();
+    ctx.fillStyle = '#202b3b'; ctx.fill();
     ctx.save();
-    ctx.shadowColor = '#00e5ff'; ctx.shadowBlur = 10;
-    ctx.strokeStyle = '#67e8f9'; ctx.lineWidth = 3; ctx.stroke();
+    ctx.shadowColor = '#00e5ff'; ctx.shadowBlur = 8;
+    ctx.strokeStyle = '#67e8f9'; ctx.lineWidth = 2.4; ctx.stroke();
     ctx.restore();
     // Buildings
     for (const b of blds) {
       ctx.beginPath();
       b.pts.forEach(([x, z], idx) => { const [px, pz] = toPx(x, z); if (!idx) ctx.moveTo(px, pz); else ctx.lineTo(px, pz); });
       ctx.closePath();
-      ctx.fillStyle = b.inCitadel ? '#524b42' : '#3a4252'; ctx.fill();
-      ctx.strokeStyle = b.inCitadel ? '#b6a78e' : '#738299'; ctx.lineWidth = 1.2; ctx.stroke();
+      ctx.fillStyle = b.inCitadel ? '#564e44' : '#3d4758'; ctx.fill();
+      ctx.strokeStyle = b.inCitadel ? '#b6a78e' : '#6c7c94'; ctx.lineWidth = 0.8; ctx.stroke();
+    }
+    // All 7 Bridges over Le Doubs highlighted in warm gold
+    ctx.lineCap = 'butt';
+    for (const br of BESANCON_BRIDGES) {
+      const [x0, z0] = toPx(br.a[0], br.a[1]);
+      const [x1, z1] = toPx(br.b[0], br.b[1]);
+      ctx.strokeStyle = '#ffd24a';
+      ctx.lineWidth = Math.max(3, br.w * MAP_SCALE);
+      ctx.beginPath(); ctx.moveTo(x0, z0); ctx.lineTo(x1, z1); ctx.stroke();
     }
     // Glowing stairwell entrances (cyan -> Casemates, violet -> Arsenal)
     for (const st of basements.stairEntries) {
       const [x0, z0] = toPx(st.x0, st.z0), [x1, z1] = toPx(st.x1, st.z1);
       const col = st.targetReg === basements.regArs ? '#c060ff' : '#00e5ff';
       ctx.save();
-      ctx.shadowColor = col; ctx.shadowBlur = 8;
+      ctx.shadowColor = col; ctx.shadowBlur = 6;
       ctx.fillStyle = col;
       ctx.fillRect(x0, z0, x1 - x0, z1 - z0);
       ctx.restore();
-    }
-    // District labels
-    ctx.font = 'bold 13px Arial, sans-serif';
-    ctx.textAlign = 'center';
-    for (const [label, lx, lz, col] of [
-      ['CITADELLE VAUBAN (0 m)', 10, -20, '#67e8f9'],
-      ['CATHÉDRALE ST-JEAN (-16 m)', -210, -408, '#ffd24a'],
-      ['PORTE NOIRE', -268, -486, '#ffd24a'],
-      ['GRANVELLE', -530, -590, '#ffd24a'],
-    ]) {
-      const [px, pz] = toPx(lx, lz);
-      ctx.fillStyle = 'rgba(6, 10, 18, 0.78)';
-      ctx.fillRect(px - 84, pz - 11, 168, 16);
-      ctx.fillStyle = col;
-      ctx.fillText(label, px, pz + 2);
     }
     return cv;
   })();
@@ -1844,7 +1968,7 @@ export async function buildCitadelleWorld(scene, renderer) {
   basementMapImg.src = basements.buildMapImage(halfX, halfZ, MAP_SCALE);
   let showBasementMap = false;
   const surfaceView = { halfX, halfZ, scale: MAP_SCALE };
-  const surfaceCrop = { x0: -600, x1: 255, z0: -730, z1: 340 };
+  const surfaceCrop = { x0: -1360, x1: 420, z0: -1430, z1: 340 };
   const basementCrop = { x0: -90, x1: 140, z0: -140, z1: 150 };
 
   const groundApi = createGround(scene, {
@@ -1890,7 +2014,7 @@ export async function buildCitadelleWorld(scene, renderer) {
     get mapImage() { return showBasementMap ? basementMapImg : surfaceMapImg; },
     get mapView() { return surfaceView; },
     get mapCrop() { return showBasementMap ? basementCrop : surfaceCrop; },
-    get mapTitle() { return showBasementMap ? 'SOUS-SOLS — CASEMATES & ARSENAL' : 'BESANÇON — CITADELLE & CENTRE-VILLE'; },
+    get mapTitle() { return showBasementMap ? 'SOUS-SOLS — CASEMATES & ARSENAL' : 'BESANÇON — CITADELLE & LA BOUCLE'; },
     get mapLayerFilter() { return showBasementMap ? 'basement' : 'surface'; },
     mapAt: (x, z, y = 0) => { showBasementMap = y - terrainY(x, z) < -1.5; },
     gare: null,
@@ -1939,6 +2063,7 @@ export async function buildCitadelleWorld(scene, renderer) {
     },
     update(px, pz, dt, py) {
       sky.position.set(px, py ?? terrainY(px, pz), pz);
+      basements.root.visible = px > -160 && px < 220 && pz > -200 && pz < 220;
       keyBuildings.update(px, pz);
       if (waterNormal) { waterNormal.offset.x += dt * 0.004; waterNormal.offset.y += dt * 0.0025; }
       neonClock += dt;
@@ -1953,7 +2078,7 @@ export async function buildCitadelleWorld(scene, renderer) {
       if (reliefTimer <= 0) { reliefTimer = 0.25; arch.relief.update(px, pz); interiors.update(px, pz); }
       detailCull.update(px, pz, scene.fog.density, detailCull.camera);
     },
-    mapName: 'Citadelle & Centre-Ville, Besançon',
+    mapName: 'Citadelle & La Boucle, Besançon',
     basements,
   };
 }

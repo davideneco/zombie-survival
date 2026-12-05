@@ -268,10 +268,10 @@ with sync_playwright() as p:
             ("courtyard_nord", (76, None, 48, -1.4, -0.02)),
             ("porte_ville_citadelle", (-239, None, -221, 3.11, 0.12)),
             ("montee_citadelle", (-185, None, -268, -0.82, -0.06)),
-            ("cathedrale_saint_jean", (-212, None, -438, 0.66, 0.14)),
             ("porte_noire", (-262, None, -477, -2.46, 0.11)),
-            ("square_castan", (-258, None, -496, 0.72, 0.02)),
             ("place_granvelle", (-531, None, -577, 0.82, 0.03)),
+            ("pont_battant", (-948, None, -1066, 0.92, -0.04)),
+            ("gare_deau", (-1070, None, -330, 1.4, -0.02)),
             ("stair_esplanade_top", (-57, 0, -99, -1.5708, -0.35)),
         ]
         for label, (x, y, z, yaw, pitch) in shots:

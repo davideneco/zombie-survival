@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import Flatbush from 'flatbush';
 import { CONFIG } from './config.js';
+import { terrainY } from './terrain.js';
 
 // =====================================================================
 //  Detail culling: objects registered here are hidden once they are further than the fog lets them be seen
@@ -43,7 +44,19 @@ export const detailCull = {
     const g = mesh.geometry; if (!g.boundingBox) g.computeBoundingBox();
     const b = g.boundingBox;
     mesh.frustumCulled = false; // tested here against the tight box (three.js would use the much larger bounding sphere)
-    items.push({ obj: mesh, x0: b.min.x, z0: b.min.z, x1: b.max.x, z1: b.max.z, y0: b.min.y - 4, y1: b.max.y + 4, box: true, max: Infinity });
+    let tMin = 0, tMax = 0;
+    if (!mesh.userData?.noTerrain) {
+      tMin = Infinity; tMax = -Infinity;
+      const xs = [b.min.x, (b.min.x + b.max.x) * 0.5, b.max.x];
+      const zs = [b.min.z, (b.min.z + b.max.z) * 0.5, b.max.z];
+      for (const x of xs) for (const z of zs) {
+        const ty = terrainY(x, z);
+        if (ty < tMin) tMin = ty;
+        if (ty > tMax) tMax = ty;
+      }
+      if (!Number.isFinite(tMin)) { tMin = 0; tMax = 0; }
+    }
+    items.push({ obj: mesh, x0: b.min.x, z0: b.min.z, x1: b.max.x, z1: b.max.z, y0: b.min.y + tMin - 4, y1: b.max.y + tMax + 4, box: true, max: Infinity });
     dirty = true;
   },
   remove(obj) {

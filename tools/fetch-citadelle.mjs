@@ -1,12 +1,13 @@
-// Fetch OpenStreetMap + IGN BD TOPO data for La Citadelle de Besançon + Centre-Ville (La Boucle) -> public/data/citadelle.json
+// Fetch OpenStreetMap + IGN BD TOPO data for La Citadelle de Besançon + ENTIRE Boucle de Besançon (Le Doubs & Bridges) -> public/data/citadelle.json
 // Frame: local metres centered at (47.2300, 6.0335), x = east, z = south.
-// Asymmetric bounds cover both the Citadelle hilltop (x -295..250, z -290..350)
-// and Besançon historic downtown below to the NW (Cathédrale Saint-Jean, Porte Noire, Square Castan, Place Victor-Hugo, Granvelle).
+// Covers the full Doubs river loop: Citadelle, Rivotte, Cathédrale Saint-Jean, Porte Noire, Square Castan,
+// Place Victor-Hugo, Palais & Place Granvelle, Grande Rue, Place du 8-Septembre, Place Pasteur,
+// Musée des Beaux-Arts / Place de la Révolution, Quai Vauban, Parc de la Gare d'Eau, and all bridges over Le Doubs.
 import fs from 'node:fs';
 import path from 'node:path';
 
 const LAT = 47.2300, LON = 6.0335;
-const MIN_X = -620, MAX_X = 340, MIN_Z = -760, MAX_Z = 360;
+const MIN_X = -1520, MAX_X = 360, MIN_Z = -1520, MAX_Z = 360;
 const HALF = Math.max(Math.abs(MIN_X), Math.abs(MAX_X));
 const HALFZ = Math.max(Math.abs(MIN_Z), Math.abs(MAX_Z));
 const OUT_PATH = 'public/data/citadelle.json';
@@ -21,11 +22,30 @@ const toLocal = (p) => [
   +(-(p.lat - LAT) * mPerDegLat).toFixed(2),
 ];
 
-const UA = 'ZombieSurvivalGame/1.1 (tools/fetch-citadelle.mjs)';
+const UA = 'ZombieSurvivalGame/1.2 (tools/fetch-citadelle.mjs)';
+
+async function fetchWithRetry(url, label, tries = 3) {
+  for (let t = 1; t <= tries; t++) {
+    try {
+      const res = await fetch(url, { headers: { 'User-Agent': UA } });
+      if (res.ok) return await res.json();
+      if (res.status === 429 || res.status >= 500) {
+        console.log(`  retry ${t}/${tries} on ${label} (HTTP ${res.status})`);
+        await new Promise((r) => setTimeout(r, 1500 * t));
+        continue;
+      }
+      throw new Error(`HTTP ${res.status} on ${label}`);
+    } catch (e) {
+      if (t === tries) throw e;
+      await new Promise((r) => setTimeout(r, 1500 * t));
+    }
+  }
+}
+
 async function fetchOsmTiled() {
-  // Fetch in 2x2 tiles so we stay comfortably below OSM /api/0.6/map.json 50k node limit
-  const xSplits = [MIN_X, -150, MAX_X];
-  const zSplits = [MIN_Z, -200, MAX_Z];
+  // Fetch in 4x4 tiles (~470m x 470m each) to stay well below OSM /api/0.6/map.json 50k node limit
+  const xSplits = [MIN_X, -1050, -580, -110, MAX_X];
+  const zSplits = [MIN_Z, -1050, -580, -110, MAX_Z];
   const elemMap = new Map();
   for (let ix = 0; ix < xSplits.length - 1; ix++) {
     for (let iz = 0; iz < zSplits.length - 1; iz++) {
@@ -33,11 +53,10 @@ async function fetchOsmTiled() {
       const maxLat = toLat(zSplits[iz]), minLat = toLat(zSplits[iz + 1]);
       const bbox = `${minLon.toFixed(6)},${minLat.toFixed(6)},${maxLon.toFixed(6)},${maxLat.toFixed(6)}`;
       const url = `https://api.openstreetmap.org/api/0.6/map.json?bbox=${bbox}`;
-      console.log(`→ Fetching OSM tile (${ix},${iz}):`, url);
-      const res = await fetch(url, { headers: { 'User-Agent': UA } });
-      if (!res.ok) throw new Error(`OSM HTTP ${res.status} on tile (${ix},${iz})`);
-      const tile = await res.json();
+      console.log(`→ Fetching OSM tile (${ix},${iz}):`, bbox);
+      const tile = await fetchWithRetry(url, `OSM(${ix},${iz})`);
       for (const el of tile.elements || []) elemMap.set(`${el.type}:${el.id}`, el);
+      await new Promise((r) => setTimeout(r, 250));
     }
   }
   return [...elemMap.values()];
@@ -81,6 +100,8 @@ const out = {
   parks: [],
 };
 
+const waterWayIds = new Set();
+
 for (const el of elements) {
   const t = el.tags || {};
   if (el.type === 'node') {
@@ -115,68 +136,85 @@ for (const el of elements) {
         type: t.highway,
         width: parseFloat(t.width) || null,
         tunnel: !!t.tunnel,
-        bridge: !!t.bridge,
+        bridge: !!(t.bridge && t.bridge !== 'no'),
         layer: parseInt(t.layer || '0', 10) || 0,
         area: t.area === 'yes',
         surface: t.surface || null,
         name: t.name || null,
       });
     } else if (t.waterway || t.natural === 'water') {
-      out.water.push({ pts, line: !!t.waterway, width: parseFloat(t.width) || null });
+      // Skip underground canal tunnel under the Citadelle so it never slices the fortress plateau
+      const layer = parseInt(t.layer || '0', 10) || 0;
+      if (t.tunnel || layer < 0) continue;
+      if (t.waterway === 'weir' || t.waterway === 'dam' || t.waterway === 'lock_gate') continue;
+      const isArea = t.natural === 'water' || t.waterway === 'riverbank';
+      const defW = t.waterway === 'river' ? 38 : t.waterway === 'canal' ? 16 : 8;
+      out.water.push({ id: el.id, pts, line: !isArea, width: parseFloat(t.width) || (isArea ? null : defW), name: t.name || null });
+      waterWayIds.add(el.id);
     } else if (t.leisure || t.landuse) {
       out.parks.push({ pts, kind: t.leisure || t.landuse });
     }
   } else if (el.type === 'relation' && el.members) {
+    const isWaterRel = t.natural === 'water' || t.waterway === 'riverbank';
+    const layer = parseInt(t.layer || '0', 10) || 0;
+    if (isWaterRel && (t.tunnel || layer < 0)) continue;
     for (const m of el.members) {
       if (m.role !== 'outer' || m.type !== 'way') continue;
       const w = ways.get(m.ref);
       if (!w) continue;
       const pts = ringOf(w.nodes);
-      if (pts.length < 3) continue;
-      if (t['building:part']) out.parts.push({ id: el.id, pts, tags: tagsOf(t) });
-      else if (t.building) out.buildings.push({ id: el.id, pts, h: heightOf(t), name: t.name || null, tags: tagsOf(t) });
-      else if (t.natural === 'water') out.water.push({ pts, line: false, width: null });
+      if (pts.length < 2) continue;
+      if (t['building:part'] && pts.length >= 3) out.parts.push({ id: el.id, pts, tags: tagsOf(t) });
+      else if (t.building && pts.length >= 3) out.buildings.push({ id: el.id, pts, h: heightOf(t), name: t.name || null, tags: tagsOf(t) });
+      else if (isWaterRel && !waterWayIds.has(w.id)) {
+        out.water.push({ id: w.id, pts, line: false, width: null, name: t.name || null });
+        waterWayIds.add(w.id);
+      }
     }
   }
 }
 
-// IGN BD TOPO heights across the full Citadelle + Besançon downtown bbox
+// IGN BD TOPO heights across the full Citadelle + Boucle de Besançon bbox (2x2 WFS tiles to avoid 5000 feature cap)
 try {
-  const minLon = toLon(MIN_X), maxLon = toLon(MAX_X);
-  const minLat = toLat(MAX_Z), maxLat = toLat(MIN_Z);
-  const ignUrl = `https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=BDTOPO_V3:batiment&SRSNAME=CRS:84&BBOX=${minLon.toFixed(6)},${minLat.toFixed(6)},${maxLon.toFixed(6)},${maxLat.toFixed(6)},CRS:84&OUTPUTFORMAT=application/json&COUNT=5000`;
-  console.log('→ Fetching IGN BD TOPO WFS...');
-  const ignRes = await fetch(ignUrl, { headers: { 'User-Agent': UA } });
-  if (ignRes.ok) {
-    const ign = await ignRes.json();
-    const ignPts = [];
-    for (const f of ign.features || []) {
-      const h = parseFloat(f.properties?.hauteur);
-      if (!Number.isFinite(h) || h <= 0) continue;
-      const ring0 = f.geometry?.type === 'MultiPolygon' ? f.geometry.coordinates[0]?.[0] : f.geometry?.coordinates?.[0];
-      if (!ring0?.length) continue;
-      let cx = 0, cz = 0;
-      for (const [lon, lat] of ring0) { const [x, z] = toLocal({ lat, lon }); cx += x / ring0.length; cz += z / ring0.length; }
-      ignPts.push({ cx, cz, h: +h.toFixed(1), zMin: parseFloat(f.properties?.altitude_minimale_sol) || null });
-    }
-    let matched = 0;
-    for (const b of out.buildings) {
-      let cx = 0, cz = 0;
-      for (const [x, z] of b.pts) { cx += x / b.pts.length; cz += z / b.pts.length; }
-      let bestD = 18, best = null;
-      for (const q of ignPts) { const d = Math.hypot(q.cx - cx, q.cz - cz); if (d < bestD) { bestD = d; best = q; } }
-      if (best) {
-        b.ignH = best.h;
-        if (best.zMin != null) b.zMin = best.zMin;
-        matched++;
+  const ignX = [MIN_X, -580, MAX_X];
+  const ignZ = [MIN_Z, -580, MAX_Z];
+  const ignPts = [];
+  for (let ix = 0; ix < 2; ix++) {
+    for (let iz = 0; iz < 2; iz++) {
+      const minLon = toLon(ignX[ix]), maxLon = toLon(ignX[ix + 1]);
+      const maxLat = toLat(ignZ[iz]), minLat = toLat(ignZ[iz + 1]);
+      const ignUrl = `https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=BDTOPO_V3:batiment&SRSNAME=CRS:84&BBOX=${minLon.toFixed(6)},${minLat.toFixed(6)},${maxLon.toFixed(6)},${maxLat.toFixed(6)},CRS:84&OUTPUTFORMAT=application/json&COUNT=5000`;
+      console.log(`→ Fetching IGN BD TOPO WFS (${ix},${iz})...`);
+      const ign = await fetchWithRetry(ignUrl, `IGN(${ix},${iz})`);
+      for (const f of ign.features || []) {
+        const h = parseFloat(f.properties?.hauteur);
+        if (!Number.isFinite(h) || h <= 0) continue;
+        const ring0 = f.geometry?.type === 'MultiPolygon' ? f.geometry.coordinates[0]?.[0] : f.geometry?.coordinates?.[0];
+        if (!ring0?.length) continue;
+        let cx = 0, cz = 0;
+        for (const [lon, lat] of ring0) { const [x, z] = toLocal({ lat, lon }); cx += x / ring0.length; cz += z / ring0.length; }
+        ignPts.push({ cx, cz, h: +h.toFixed(1), zMin: parseFloat(f.properties?.altitude_minimale_sol) || null });
       }
     }
-    console.log(`  IGN BD TOPO: ${matched}/${out.buildings.length} buildings calibrated`);
   }
+  let matched = 0;
+  for (const b of out.buildings) {
+    let cx = 0, cz = 0;
+    for (const [x, z] of b.pts) { cx += x / b.pts.length; cz += z / b.pts.length; }
+    let bestD = 18, best = null;
+    for (const q of ignPts) { const d = Math.hypot(q.cx - cx, q.cz - cz); if (d < bestD) { bestD = d; best = q; } }
+    if (best) {
+      b.ignH = best.h;
+      if (best.zMin != null) b.zMin = best.zMin;
+      matched++;
+    }
+  }
+  console.log(`  IGN BD TOPO: ${matched}/${out.buildings.length} buildings calibrated (${ignPts.length} features fetched)`);
 } catch (e) {
   console.log('  IGN BD TOPO skipped:', e.message);
 }
 
 fs.mkdirSync(path.dirname(OUT_PATH), { recursive: true });
 fs.writeFileSync(OUT_PATH, JSON.stringify(out));
-console.log(`OK -> ${OUT_PATH}: ${out.buildings.length} buildings, ${out.parts.length} parts, ${out.walls.length} walls, ${out.passages.length} passages, ${out.roads.length} roads, ${out.trees.length} trees`);
+const bridges = out.roads.filter((r) => r.bridge);
+console.log(`OK -> ${OUT_PATH}: ${out.buildings.length} buildings, ${out.parts.length} parts, ${out.walls.length} walls, ${out.passages.length} passages, ${out.roads.length} roads (${bridges.length} bridge ways), ${out.water.length} water, ${out.trees.length} trees`);

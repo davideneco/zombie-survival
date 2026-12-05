@@ -22,10 +22,10 @@ export const MAPS = {
   },
   citadelle: {
     id: 'citadelle',
-    name: 'Besançon — Citadelle & Centre-Ville',
-    short: 'Citadelle & Besançon',
-    badge: 'CITADELLE + VILLE',
-    desc: 'Forteresse Vauban, sous-sols voûtés & Centre-Ville en contre-bas (14 zones : Cathédrale Saint-Jean, Porte Noire, Granvelle)',
+    name: 'Besançon — Citadelle & La Boucle',
+    short: 'Citadelle & La Boucle',
+    badge: 'BOUCLE COMPLÈTE',
+    desc: 'Citadelle Vauban, sous-sols & toute la Boucle du Doubs (18 zones : Cathédrale, Porte Noire, Granvelle, Beaux-Arts, Gare d’Eau & ponts du Doubs)',
   },
 };
 
@@ -72,11 +72,15 @@ export const CITADELLE_SECTOR = {
     // Zones 8 & 9 : Sous-sols voûtés de la Citadelle (y = -4.2 m)
     { name: 'Casemates du Front Royal', pocket: 'basement', isolatedRnd: true, doorPrice: 1250, items: ['station', 'wall:crossbow', 'wall:m79', 'perk:tombstone', 'box', 'nvg'] },
     { name: "Souterrains de l'Arsenal", pocket: 'basement', isolatedRnd: true, doorPrice: 1500, items: ['pap', 'station', 'wall:magnum', 'wall:sniper', 'perk:deathperception', 'box'] },
-    // Zones 10–13 : Centre-Ville de Besançon en contre-bas (y = 0 -> -16 m, La Boucle historique)
+    // Zones 10–17 : Toute la Boucle historique de Besançon en contrebas (y = 0 -> -16 m, délimitée par le Doubs & ses ponts)
     { name: 'Montée de la Citadelle', downtown: true, seed: { x: -153, z: -295 }, doorPrice: 1000, items: ['station', 'wall:mp5', 'wall:famas', 'perk:staminup'] },
-    { name: 'Quartier Saint-Jean', downtown: true, seed: { x: -180, z: -409 }, doorPrice: 1250, items: ['station', 'wall:ak47', 'wall:saiga', 'perk:juggernog', 'perk:speedcola', 'box'] },
+    { name: 'Quartier Saint-Jean & Rivotte', downtown: true, seed: { x: -180, z: -409 }, doorPrice: 1250, items: ['station', 'wall:ak47', 'wall:saiga', 'perk:juggernog', 'perk:speedcola', 'box'] },
     { name: 'Porte Noire & Square Castan', downtown: true, seed: { x: -268, z: -486 }, doorPrice: 1500, items: ['station', 'wall:scar', 'wall:p90', 'perk:doubletap', 'perk:electriccherry', 'box', 'nvg'] },
-    { name: 'Place Victor-Hugo & Granvelle', downtown: true, seed: { x: -542, z: -585 }, doorPrice: 1750, items: ['pap', 'station', 'wall:m249', 'wall:barrett', 'perk:dyingwish', 'perk:phdflopper', 'box'] },
+    { name: 'Place Granvelle & Musée du Temps', downtown: true, seed: { x: -542, z: -585 }, doorPrice: 1500, items: ['pap', 'station', 'wall:m249', 'wall:barrett', 'perk:dyingwish', 'perk:phdflopper', 'box'] },
+    { name: 'Grande Rue & Place du 8-Septembre', downtown: true, seed: { x: -710, z: -840 }, doorPrice: 1750, items: ['station', 'wall:rifle', 'wall:svd', 'perk:bandolier', 'perk:stronghold', 'box'] },
+    { name: 'Beaux-Arts & Pont Battant', downtown: true, seed: { x: -830, z: -1080 }, doorPrice: 1750, items: ['station', 'wall:magnum', 'wall:mg42', 'perk:deadshot', 'perk:mulekick', 'box', 'nvg'] },
+    { name: 'Quai Veil-Picard & Pont Canot', downtown: true, seed: { x: -1040, z: -640 }, doorPrice: 1750, items: ['station', 'wall:deagle', 'wall:lmg', 'perk:quickrevive', 'perk:widowswine', 'box'] },
+    { name: "Parc de la Gare d'Eau & Chamars", downtown: true, seed: { x: -1080, z: -340 }, doorPrice: 2000, items: ['pap', 'station', 'wall:crossbow', 'wall:m79', 'perk:vultureaid', 'perk:tombstone', 'box'] },
   ],
 };
 
