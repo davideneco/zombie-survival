@@ -2,10 +2,9 @@ import * as THREE from 'three';
 import { gpuOnly } from '../gpuOnly.js';
 
 // =====================================================================
-//  Citadelle de Besançon — Procedural Vauban PBR masonry, wet basement
-//  flagstones, bloom-ready tactical neon materials & static mesh batcher.
-//  Zero extra custom shaders (MeshStandardMaterial only) to stay well
-//  within the 60-program and 300-draw-call budgets.
+//  Citadelle de Besançon — Procedural Vauban PBR masonry, grooved
+//  stair treads, wet basement flagstones, artillery metals, foliage,
+//  bloom-ready tactical neon materials & static GPU-only mesh batcher.
 // =====================================================================
 
 function sobelNormalFromHeight(hArr, N, strength = 2.6) {
@@ -111,6 +110,44 @@ function buildAshlarPBR(renderer, { baseRGB, mortarRGB, rows = 8, cols = 4, damp
   return { map, normalMap, roughnessMap };
 }
 
+// Non-slip grooved pale stone stair tread texture (high visibility + sharp step grooves)
+function buildStairTreadPBR(renderer) {
+  const N = 256;
+  const diffCv = document.createElement('canvas');
+  diffCv.width = diffCv.height = N;
+  const dCtx = diffCv.getContext('2d');
+  const dImg = dCtx.createImageData(N, N);
+  const hArr = new Float32Array(N * N);
+
+  for (let y = 0; y < N; y++) {
+    // Horizontal anti-slip chisel grooves + worn center tread sheen
+    const groove = (y % 24) < 5 ? -0.22 : 0;
+    const edgeWear = Math.sin((y / N) * Math.PI);
+    for (let x = 0; x < N; x++) {
+      const grain = (hash2(x * 0.4, y * 0.4) - 0.5) * 0.1;
+      const joint = (x % 128) < 3 ? -0.35 : 0;
+      const h = Math.max(0, Math.min(1, 0.72 + groove + joint + grain * 0.5));
+      hArr[y * N + x] = h;
+      const lum = (0.88 + edgeWear * 0.1 + groove * 0.55 + joint * 0.65 + grain);
+      const p = (y * N + x) * 4;
+      dImg.data[p] = Math.min(255, Math.max(0, Math.round(205 * lum)));
+      dImg.data[p + 1] = Math.min(255, Math.max(0, Math.round(192 * lum)));
+      dImg.data[p + 2] = Math.min(255, Math.max(0, Math.round(166 * lum)));
+      dImg.data[p + 3] = 255;
+    }
+  }
+  dCtx.putImageData(dImg, 0, 0);
+  const map = new THREE.CanvasTexture(diffCv);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const normalMap = sobelNormalFromHeight(hArr, N, 3.2);
+  const aniso = Math.min(4, renderer?.capabilities?.getMaxAnisotropy?.() || 4);
+  for (const t of [map, normalMap]) {
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = aniso;
+  }
+  return { map, normalMap };
+}
+
 // Wet stone flagstones for basements — specular puddles reflect neon strips cleanly
 function buildFlagstonePBR(renderer) {
   const N = 512;
@@ -136,7 +173,6 @@ function buildFlagstonePBR(renderer) {
       const bev = Math.min(1, Math.max(0, (edge - 4) / 8));
       const tileRnd = hash2(cx * 11.3, cy * 19.7);
       const grain = (hash2(x * 0.35, y * 0.35) - 0.5) * 0.14;
-      // Smooth puddles that catch neon reflections
       const puddleWave = Math.sin((x / N) * Math.PI * 2) * Math.cos((y / N) * Math.PI * 2)
                        + 0.45 * Math.sin(((x + y) / N) * Math.PI * 4);
       const puddle = Math.max(0, Math.min(1, (puddleWave - 0.35) * 1.4));
@@ -171,6 +207,26 @@ function buildFlagstonePBR(renderer) {
   return { map, normalMap, roughnessMap };
 }
 
+function buildHedgeTex() {
+  const N = 128;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = N;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#254223';
+  ctx.fillRect(0, 0, N, N);
+  for (let i = 0; i < 600; i++) {
+    const x = hash2(i, 1.3) * N, y = hash2(i, 9.7) * N, r = 2 + hash2(i, 4.1) * 4;
+    ctx.fillStyle = i % 3 === 0 ? '#325a2f' : i % 3 === 1 ? '#1a3118' : '#2b4f28';
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
 export function createCitadelleMaterials(renderer) {
   const vaubanPBR = buildAshlarPBR(renderer, {
     baseRGB: [188, 174, 148],
@@ -189,6 +245,7 @@ export function createCitadelleMaterials(renderer) {
     roughBase: 0.82,
   });
   const flagPBR = buildFlagstonePBR(renderer);
+  const treadPBR = buildStairTreadPBR(renderer);
 
   const rampart = new THREE.MeshStandardMaterial({
     map: vaubanPBR.map,
@@ -205,6 +262,18 @@ export function createCitadelleMaterials(renderer) {
     color: 0xd6cab4,
     roughness: 0.84,
     metalness: 0.06,
+  });
+  const stairTread = new THREE.MeshStandardMaterial({
+    map: treadPBR.map,
+    normalMap: treadPBR.normalMap,
+    normalScale: new THREE.Vector2(1.35, 1.35),
+    roughness: 0.72,
+    metalness: 0.06,
+  });
+  const stairRiser = new THREE.MeshStandardMaterial({
+    color: 0x35373c,
+    roughness: 0.88,
+    metalness: 0.15,
   });
   const basementWall = new THREE.MeshStandardMaterial({
     map: bunkerPBR.map,
@@ -235,15 +304,55 @@ export function createCitadelleMaterials(renderer) {
     roughness: 0.42,
     metalness: 0.86,
   });
+  const bronze = new THREE.MeshStandardMaterial({
+    color: 0x6f613b,
+    roughness: 0.34,
+    metalness: 0.82,
+  });
   const wood = new THREE.MeshStandardMaterial({
     color: 0x5c3e26,
-    roughness: 0.86,
+    roughness: 0.84,
     metalness: 0.04,
+  });
+  const oakDark = new THREE.MeshStandardMaterial({
+    color: 0x3f2918,
+    roughness: 0.78,
+    metalness: 0.05,
   });
   const sandbag = new THREE.MeshStandardMaterial({
     color: 0x9c8e72,
     roughness: 0.95,
     metalness: 0.02,
+  });
+  const hedge = new THREE.MeshStandardMaterial({
+    map: buildHedgeTex(),
+    roughness: 0.94,
+    metalness: 0.02,
+  });
+  const slate = new THREE.MeshStandardMaterial({
+    color: 0x2b313b,
+    roughness: 0.76,
+    metalness: 0.18,
+  });
+  const canvasTarp = new THREE.MeshStandardMaterial({
+    color: 0x454e3c,
+    roughness: 0.9,
+    metalness: 0.04,
+  });
+  const bannerRed = new THREE.MeshStandardMaterial({
+    color: 0x992222,
+    roughness: 0.82,
+    metalness: 0.05,
+  });
+  const bannerBlue = new THREE.MeshStandardMaterial({
+    color: 0x1e3f78,
+    roughness: 0.82,
+    metalness: 0.05,
+  });
+  const drumRed = new THREE.MeshStandardMaterial({
+    color: 0x8d2b24,
+    roughness: 0.56,
+    metalness: 0.45,
   });
 
   // Bloom-ready neon emissive materials (standard PBR, zero extra custom shader programs)
@@ -279,12 +388,22 @@ export function createCitadelleMaterials(renderer) {
   return {
     rampart,
     coping,
+    stairTread,
+    stairRiser,
     basementWall,
     basementVault,
     basementFloor,
     iron,
+    bronze,
     wood,
+    oakDark,
     sandbag,
+    hedge,
+    slate,
+    canvasTarp,
+    bannerRed,
+    bannerBlue,
+    drumRed,
     neonCyan,
     neonViolet,
     neonAmber,
@@ -303,13 +422,11 @@ export function makeNeonSignMaterial(price, label, { accent = '#ffd24a', subtitl
   cv.height = 192;
   const x = cv.getContext('2d');
 
-  // Deep obsidian backdrop with subtle scanlines
   x.fillStyle = '#070a10';
   x.fillRect(0, 0, 512, 192);
   x.fillStyle = 'rgba(255,255,255,0.03)';
   for (let y = 0; y < 192; y += 8) x.fillRect(0, y, 512, 2);
 
-  // Glowing neon frame + corner brackets
   x.save();
   x.shadowColor = accent;
   x.shadowBlur = 18;
@@ -326,13 +443,11 @@ export function makeNeonSignMaterial(price, label, { accent = '#ffd24a', subtitl
   }
   x.restore();
 
-  // Header subtitle
   x.textAlign = 'center';
   x.fillStyle = accent;
   x.font = 'bold 18px "Courier New", monospace';
   x.fillText(subtitle, 256, 38);
 
-  // Main zone title
   x.save();
   x.shadowColor = accent;
   x.shadowBlur = 12;
@@ -341,7 +456,6 @@ export function makeNeonSignMaterial(price, label, { accent = '#ffd24a', subtitl
   x.fillText(label, 256, 86);
   x.restore();
 
-  // Neon price line
   x.save();
   x.shadowColor = accent;
   x.shadowBlur = 20;
@@ -362,7 +476,7 @@ export function makeNeonSignMaterial(price, label, { accent = '#ffd24a', subtitl
   });
 }
 
-// Static geometry batcher: merges boxes & cylinders per material with world-scaled UVs
+// Static geometry batcher: merges boxes, cylinders & cones per material with world-scaled UVs
 export function createStaticBatcher() {
   const buckets = new Map();
   const getBucket = (mat) => {
@@ -389,12 +503,11 @@ export function createStaticBatcher() {
 
   function box(mat, cx, cy, cz, w, h, d, ry = 0, uvScale = 3.2) {
     const g = new THREE.BoxGeometry(w, h, d);
-    // Scale UVs per face by real-world meters so limestone & flagstones never stretch
     const uv = g.attributes.uv;
     const dims = [
-      [d, h], [d, h], // +X, -X
-      [w, d], [w, d], // +Y, -Y
-      [w, h], [w, h], // +Z, -Z
+      [d, h], [d, h],
+      [w, d], [w, d],
+      [w, h], [w, h],
     ];
     for (let f = 0; f < 6; f++) {
       const [su, sv] = dims[f];

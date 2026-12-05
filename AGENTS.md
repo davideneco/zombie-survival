@@ -26,9 +26,16 @@ Claude owns everything, sound included (`src/audio.js`, `src/music.js`, `public/
   - Cap `pixelRatio <= 1.5`, keep post MSAA `samples <= 2`, keep facade atlas slices power-of-two height (`<= 640×512`), and never mutate DOM `.style` / `.textContent` every frame without a dirty check.
   - Stay within ≤ 300 draw calls, ≤ 1.5 M triangles, ≤ 60 shader programs, `game.update` p95 ≤ 4 ms, and JS heap ≤ 400 MB.
 
+## Map design & automated QA discipline (mandatory for every new/updated map)
+- Use agents `.claude/agents/map-builder.md` and `.claude/agents/map-qa-tester.md`, and always run `npm run audit -- --map <id> --shots` (`tools/map-audit.mjs`) before shipping:
+  - **No hollow unframed openings**: never cut footpath holes into solid exterior buildings (`edgeRoadCuts` forbidden); only true under-building `passages` (with enclosed `DoubleSide` ceiling/walls + lighting) or properly framed `interiors` doorways. Frame every freestanding wall cut with stone jamb pillars + lintel/archway.
+  - **No bypassable paid doors**: use recursive `fitInto` piece splitting, `ext = NAV_CELL + 0.35`, diagonal corner closure, and overlapping gate collision segments; `map-audit.mjs` must report `0` `significantLeaks` and `0` `bypasses`.
+  - **Readable staircases**: steps must contrast grooved pale treads against dark recessed risers with edge strips on every step and handrails.
+  - **Decorated courtyards**: place batched static theme/cover props across every zone clear of doors, spawns, and stairwells.
+
 ## Rules for everyone
 - Be honest about what was verified (build, headless run, screenshots) and what was not.
 - Balance values live in `src/config.js`. `docs/REFERENCE.md` and `docs/csv/` are generated (`node tools/make-docs.mjs`), never edited by hand.
 - No copyrighted music (`public/music/theme.*` is git-ignored). No screenshots, logs or `dist/` in commits.
-- Verification: `npx vite build`, then the real game headless via `.claude/skills/play-test/harness.mjs` (see its `SKILL.md`; the harness is plain Node + Playwright, usable by any agent).
+- Verification: `npx vite build`, `npm run audit -- --map <id>` (`tools/map-audit.mjs`), then the real game headless via `.claude/skills/play-test/harness.mjs`.
 - Save tokens: grep before reading big files (`src/main.js`, `src/realworld.js`, `src/vehicles.js`, `src/config.js`), never read `public/data/*.json`, `package-lock.json` or generated docs, keep reports short.

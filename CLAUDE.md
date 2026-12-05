@@ -37,7 +37,10 @@ Browser game: Three.js + Vite, Node.js WebSocket relay. Deployed on Render from 
 | Implement a feature or fix (JS / Three.js) | `gameplay-coder` agent (Sonnet 5.5, high effort) |
 | Odd behaviour, gameplay bug, desync, perf drop | `playtest-bug-hunter` agent (Sonnet 5.5, high effort) |
 | Visual / UI bug needing screenshots | `gui-test-debugger` agent (Sonnet 5.5, high effort) |
+| Build or upgrade a map (Citadelle, new cities, interiors, stairs, props) | `map-builder` agent (Sonnet 5.5, high effort) |
+| Automated map QA (bypassable doors, leaks, hollow walls, stairs, screenshots) | `map-qa-tester` agent (Sonnet 5.5, high effort) |
 | Run the game headless, drive it, take screenshots | `play-test` skill |
+| Audit a map for bypassable paid doors, leaks, hollow walls, stairs, perf | `map-audit` skill (`node tools/map-audit.mjs --map <id> --shots`) |
 | Scan the map for invisible walls, traps, stuck spots | `map-scan` skill |
 | Look at every weapon model at once | `weapon-sheet` skill |
 | Measure draw calls, triangles, heap, update cost at a spot | `perf-check` skill (`tools/perf-probe.js`) |
@@ -46,7 +49,7 @@ Browser game: Three.js + Vite, Node.js WebSocket relay. Deployed on Render from 
 ## Verification
 1. `npx vite build` must pass.
 2. Play the scenario in the real game with Playwright and `?debug` (see the `play-test` skill). Look at the screenshots you take.
-3. For map/collision changes, run `tools/stuck-scan.mjs` (see `map-scan`).
+3. For map/collision changes, run `node tools/map-audit.mjs --map <id> --shots` (`map-audit`) and `tools/stuck-scan.mjs` (`map-scan`).
 
 ## Architecture (src/)
 - `main.js`: the `game` object (rounds, points, zombies, doors, machines, power-ups, host/client networking, game loop) and the renderer/scene setup. Systems are `installX(game, ctx)` modules that attach methods to `game`. `window.game` is exposed.

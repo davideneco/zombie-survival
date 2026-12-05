@@ -6,9 +6,9 @@ import { createStaticBatcher, makeNeonSignMaterial } from './materials.js';
 //  - Deux zones souterraines connectées à y = -4.2 m :
 //      1) Casemates du Front Royal (x -42..48, z -106..-68 + galerie x 38..50, z -68..-20)
 //      2) Souterrains de l'Arsenal (x 36..108, z 36..118 + galerie x 38..50, z -20..36)
-//  - Trois escaliers en pierre depuis la cour avec portiques néon, mains courantes lumineuses
-//    et grilles payantes (trous `addGroundHole` + régions `stair` + liens `Levels`).
-//  - Toute la géométrie statique est fusionnée par matériau (gpuOnly, ~9 draw calls au total).
+//  - Trois escaliers en pierre haute lisibilité (marches rainurées claires + contremarches
+//    sombres + nez de marche ambre sur CHAQUE marche + garde-corps fer/néon + portiques).
+//  - Toute la géométrie statique est fusionnée par matériau (gpuOnly, ~10 draw calls).
 //  - Murs souterrains bornés en hauteur (y0 = -4.5, h = -0.1) pour ne jamais bloquer la surface.
 // =====================================================================
 
@@ -27,13 +27,16 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
     basementFloor: floorMat,
     basementVault: vaultMat,
     coping: trimMat,
+    stairTread,
+    stairRiser,
     iron: ironMat,
     wood: woodMat,
+    oakDark,
     sandbag: sandbagMat,
+    drumRed,
     neonCyan,
     neonViolet,
     neonAmber,
-    neonEmerald,
   } = mats;
 
   const batch = createStaticBatcher();
@@ -54,7 +57,6 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
     batch.box(floorMat, cx, Y - 0.125, cz, w, 0.25, d, 0, 2.8);
     if (hasCeiling) {
       batch.box(vaultMat, cx, CEIL_Y + 0.175, cz, w + 0.6, 0.35, d + 0.6, 0, 3.6);
-      // Transverse stone vault ribs + recessed neon ceiling light strips every 8 m
       const alongZ = d >= w;
       const span = alongZ ? d : w;
       const n = Math.max(2, Math.floor(span / 8));
@@ -64,7 +66,6 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
         const rz = alongZ ? z0 + d * t : cz;
         if (alongZ) {
           batch.box(stoneMat, rx, CEIL_Y - 0.16, rz, w - 0.2, 0.38, 0.62, 0, 3.0);
-          // Chamfered corbel brackets at rib ends
           batch.box(trimMat, x0 + 0.45, CEIL_Y - 0.45, rz, 0.6, 0.45, 0.7, 0, 2.4);
           batch.box(trimMat, x1 - 0.45, CEIL_Y - 0.45, rz, 0.6, 0.45, 0.7, 0, 2.4);
         } else {
@@ -72,7 +73,6 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
           batch.box(trimMat, rx, CEIL_Y - 0.45, z0 + 0.45, 0.7, 0.45, 0.6, 0, 2.4);
           batch.box(trimMat, rx, CEIL_Y - 0.45, z1 - 0.45, 0.7, 0.45, 0.6, 0, 2.4);
         }
-        // Neon ceiling light tube suspended between ribs
         const bayX = alongZ ? cx : x0 + w * ((i - 0.5) / n);
         const bayZ = alongZ ? z0 + d * ((i - 0.5) / n) : cz;
         const tubeLen = Math.min(7.5, (alongZ ? w : d) * 0.46);
@@ -90,7 +90,7 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
     }
   }
 
-  // Wall segment (both visual ashlar masonry with stone plinth + neon baseboard strip and height-banded collision)
+  // Wall segment (ashlar masonry + stone plinth + neon baseboard strip + height-banded collision)
   function addWall(ax, az, bx, bz, { thick = 0.65, neon = null, neonSide = 0 } = {}) {
     collision.addSegment(ax, az, bx, bz, H_TOP, Y0, 'wall');
     const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz);
@@ -98,10 +98,8 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
     const mx = (ax + bx) / 2, mz = (az + bz) / 2;
     const ry = -Math.atan2(dz, dx);
     batch.box(stoneMat, mx, Y + WALL_H / 2, mz, len, WALL_H, thick, ry, 3.2);
-    // Molded baseboard plinth + upper cornice
     batch.box(trimMat, mx, Y + 0.22, mz, len, 0.44, thick + 0.18, ry, 2.6);
     batch.box(trimMat, mx, CEIL_Y - 0.14, mz, len, 0.26, thick + 0.16, ry, 2.6);
-    // Optional tactical neon guide rail mounted cleanly along inner face
     if (neon && len >= 3) {
       const nx = -dz / len, nz = dx / len;
       const off = (thick / 2 + 0.11) * (neonSide || 1);
@@ -109,19 +107,28 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
     }
   }
 
-  // Structural pillar inside a hall (with chamfered plinth, capital, and vertical neon corner accent)
+  // Framed underground stone doorway trim (jamb pilasters + stone lintel)
+  function addArchFrame(cx, cz, width, ry = 0, neonMat = neonCyan) {
+    const ux = Math.cos(ry), uz = -Math.sin(ry);
+    const hw = width / 2 + 0.28;
+    batch.box(trimMat, cx - ux * hw, Y + WALL_H / 2, cz - uz * hw, 0.65, WALL_H, 0.95, ry, 2.2);
+    batch.box(trimMat, cx + ux * hw, Y + WALL_H / 2, cz + uz * hw, 0.65, WALL_H, 0.95, ry, 2.2);
+    batch.box(trimMat, cx, CEIL_Y - 0.25, cz, width + 0.9, 0.52, 0.95, ry, 2.2);
+    batch.box(neonMat, cx, CEIL_Y - 0.54, cz, width + 0.1, 0.07, 0.12, ry);
+  }
+
+  // Structural pillar inside a hall
   function addPillar(cx, cz, size = 1.8, neonMat = neonCyan) {
     collision.addBox(cx, cz, size, size, 0, H_TOP, Y0, 'wall');
     batch.box(stoneMat, cx, Y + WALL_H / 2, cz, size, WALL_H, size, 0, 2.6);
     batch.box(trimMat, cx, Y + 0.26, cz, size + 0.34, 0.52, size + 0.34, 0, 2.4);
     batch.box(trimMat, cx, CEIL_Y - 0.22, cz, size + 0.36, 0.44, size + 0.36, 0, 2.4);
-    // Neon accent band around pillar capital + subtle vertical strip
     const band = size + 0.12;
     batch.box(neonMat, cx, Y + WALL_H - 0.68, cz, band, 0.07, band);
     batch.box(neonMat, cx, Y + 0.56, cz, band, 0.06, band);
   }
 
-  // Wall sconce / amber torch (warm contrast against cold cyan/violet neons)
+  // Wall sconce / amber torch
   function addTorch(x, z, y = Y + 2.45) {
     batch.box(ironMat, x, y - 0.06, z, 0.24, 0.38, 0.24);
     batch.box(ironMat, x, y + 0.18, z, 0.34, 0.07, 0.34);
@@ -129,47 +136,58 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
     lightSources.push({ x, y, z, color: 0xff9f45, intensity: 7.2, dist: 14, base: 7.2, basement: true });
   }
 
-  // Tactical cover cluster (wooden crate + sandbag stack)
-  function addProp(x, z, w = 1.2, d = 1.1, h = 1.05, rot = 0) {
-    collision.addBox(x, z, w, d, rot, Y + h, Y0, 'prop');
+  // Munitions / crate tactical prop cluster
+  function addCrateCluster(x, z, w = 1.2, d = 1.1, h = 1.05, rot = 0, withBarrel = false) {
+    collision.addBox(x, z, w + (withBarrel ? 0.9 : 0), d, rot, Y + h, Y0, 'prop');
     batch.box(woodMat, x, Y + h / 2, z, w, h, d, rot, 1.5);
-    // Iron corner strapping on crate
     batch.box(ironMat, x, Y + h - 0.06, z, w + 0.04, 0.08, d + 0.04, rot);
     batch.box(ironMat, x, Y + 0.08, z, w + 0.04, 0.08, d + 0.04, rot);
+    if (withBarrel) {
+      const bx = x + Math.cos(rot) * (w * 0.55 + 0.35), bz = z - Math.sin(rot) * (w * 0.55 + 0.35);
+      batch.cyl(drumRed, bx, Y + 0.48, bz, 0.32, 0.32, 0.96, 10);
+      batch.cyl(ironMat, bx, Y + 0.72, bz, 0.335, 0.335, 0.06, 10);
+      batch.cyl(ironMat, bx, Y + 0.24, bz, 0.335, 0.335, 0.06, 10);
+    }
+  }
+
+  // Underground wooden bench along masonry wall
+  function addBench(x, z, ry = 0) {
+    collision.addBox(x, z, 1.9, 0.55, -ry, Y + 0.55, Y0, 'prop');
+    batch.box(oakDark, x, Y + 0.46, z, 1.85, 0.08, 0.5, ry);
+    batch.box(ironMat, x - Math.cos(ry) * 0.72, Y + 0.22, z + Math.sin(ry) * 0.72, 0.1, 0.44, 0.44, ry);
+    batch.box(ironMat, x + Math.cos(ry) * 0.72, Y + 0.22, z - Math.sin(ry) * 0.72, 0.1, 0.44, 0.44, ry);
   }
 
   // ------------------------------------------------------------------ 1. Chambers
-  // Casemates du Front Royal (Zone 8)
   addChamber(regCas, -42, -106, 48, -68);
-  // North half of connecting gallery (Casemates -> Bunker gate at z = -20)
   addChamber(regCas, 38, -68, 50, -20);
-  // South half of connecting gallery (Bunker gate at z = -20 -> Arsenal)
   addChamber(regArs, 38, -20, 50, 36);
-  // Souterrains de l'Arsenal & Poudrière (Zone 9)
   addChamber(regArs, 36, 36, 108, 118);
 
   // Outer masonry walls — Casemates du Front Royal (cyan neon baseboard rails)
-  addWall(-42, -106, 48, -106, { neon: neonCyan, neonSide: 1 }); // north (inside is +z)
-  addWall(48, -106, 48, -68, { neon: neonCyan, neonSide: -1 });  // east (inside is -x)
-  addWall(-42, -68, 38, -68, { neon: neonCyan, neonSide: -1 });  // south up to gallery (inside is -z)
+  addWall(-42, -106, 48, -106, { neon: neonCyan, neonSide: 1 });
+  addWall(48, -106, 48, -68, { neon: neonCyan, neonSide: -1 });
+  addWall(-42, -68, 38, -68, { neon: neonCyan, neonSide: -1 });
   addWall(48, -68, 50, -68);
-  // West wall of Casemates leaves stair A opening (z -101..-97)
   addWall(-42, -106, -42, -101.2);
   addWall(-42, -96.8, -42, -68, { neon: neonCyan, neonSide: 1 });
+  addArchFrame(-42, -99, 4.0, Math.PI / 2, neonCyan);
 
-  // Connecting gallery walls (cyan north of gate, violet south of gate)
+  // Connecting gallery walls + framed portal at z = -20
   addWall(38, -68, 38, -20, { neon: neonCyan, neonSide: 1 });
   addWall(50, -68, 50, -20, { neon: neonCyan, neonSide: -1 });
   addWall(38, -20, 38, 36, { neon: neonViolet, neonSide: 1 });
   addWall(50, -20, 50, 36, { neon: neonViolet, neonSide: -1 });
+  addArchFrame(44, -20, 11.4, 0, neonViolet);
+  addArchFrame(44, 36, 11.4, 0, neonViolet);
 
   // Outer masonry walls — Arsenal (violet neon baseboard rails)
   addWall(36, 36, 38, 36);
   addWall(50, 36, 108, 36, { neon: neonViolet, neonSide: 1 });
   addWall(108, 36, 108, 118, { neon: neonViolet, neonSide: -1 });
-  // South wall leaves Stair C opening (x 73..77)
   addWall(36, 118, 72.8, 118, { neon: neonViolet, neonSide: -1 });
   addWall(77.2, 118, 108, 118, { neon: neonViolet, neonSide: -1 });
+  addArchFrame(75, 118, 4.0, 0, neonViolet);
   addWall(36, 36, 36, 118, { neon: neonViolet, neonSide: 1 });
 
   // Tactical stone pillars (cover & kiting lanes)
@@ -184,7 +202,6 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
   // Pack-a-Punch Neon Sanctuary Platform in the heart of the Arsenal (65, Y, 72)
   {
     const px = 65, pz = 72;
-    // Low beveled stone pad + glowing violet & cyan neon floor perimeter strips (flush, non-blocking)
     batch.box(trimMat, px, Y + 0.03, pz, 7.2, 0.06, 7.2, 0, 2.2);
     for (const s of [-1, 1]) {
       batch.box(neonViolet, px, Y + 0.075, pz + s * 3.45, 7.0, 0.05, 0.11);
@@ -192,7 +209,6 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
       batch.box(neonCyan, px, Y + 0.075, pz + s * 2.55, 5.1, 0.04, 0.07);
       batch.box(neonCyan, px + s * 2.55, Y + 0.075, pz, 0.07, 0.04, 5.1);
     }
-    // 4 vertical iron & neon corner beacons framing the Pack-a-Punch altar
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
         const bx = px + sx * 3.4, bz = pz + sz * 3.4;
@@ -201,7 +217,6 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
         batch.box(neonCyan, bx, Y + 0.35, bz, 0.42, 0.12, 0.42);
       }
     }
-    // Overhead neon halo ring above Pack-a-Punch
     for (const s of [-1, 1]) {
       batch.box(neonViolet, px, CEIL_Y - 0.22, pz + s * 3.4, 7.0, 0.1, 0.12);
       batch.box(neonViolet, px + s * 3.4, CEIL_Y - 0.22, pz, 0.12, 0.1, 7.0);
@@ -210,14 +225,20 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
     lightSources.push({ x: px, y: Y + 1.4, z: pz + 2.6, color: 0x00e5ff, intensity: 6.5, dist: 14, base: 6.5, basement: true });
   }
 
-  // Props & warm sconces
-  addProp(-14, -103, 1.4, 1.0, 1.1, 0.1);
-  addProp(24, -71, 1.6, 1.0, 1.0, -0.2);
-  addProp(64, 42, 1.5, 1.1, 1.1, 0.3);
-  addProp(98, 110, 1.4, 1.4, 1.2, 0.15);
-  // Sandbag cover near gallery choke point
+  // Tactical cover clusters, benches, sandbag positions & drums underground
+  addCrateCluster(-14, -103, 1.4, 1.0, 1.1, 0.1, true);
+  addCrateCluster(24, -71, 1.6, 1.0, 1.0, -0.2, true);
+  addCrateCluster(-32, -88, 1.2, 0.9, 0.95, 0.25, false);
+  addCrateCluster(64, 42, 1.5, 1.1, 1.1, 0.3, true);
+  addCrateCluster(98, 110, 1.4, 1.4, 1.2, 0.15, true);
+  addCrateCluster(42, 84, 1.3, 1.0, 1.0, -0.15, false);
+  addBench(-24, -70, 0);
+  addBench(0, -104, 0);
+  addBench(82, 38, 0);
+  addBench(40, 115, 0);
   batch.box(sandbagMat, 40.2, Y + 0.42, -26, 2.2, 0.84, 0.85, 0.1);
   batch.box(sandbagMat, 47.8, Y + 0.42, -13, 2.2, 0.84, 0.85, -0.1);
+  batch.box(sandbagMat, 40.5, Y + 0.42, 31, 2.4, 0.84, 0.82, -0.15);
 
   for (const x of [-34, -14, 6, 26, 44]) {
     addTorch(x, -105.4);
@@ -233,7 +254,6 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
   const stairDoors = [];
 
   function addStairwell({ name, targetReg, x0, x1, z0, z1, dir, zoneName }) {
-    // dir: '+x' (descends east: high at x0, low at x1), '+z' (descends south: high at z0, low at z1)
     const holePts = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
     levels.addGroundHole(holePts);
 
@@ -255,24 +275,51 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
       levels.addQuad(stairReg, [x0, 0, z0], [x1, 0, z0], [x1, Y, z1], [x0, Y, z1]);
     }
 
-    // Visual stone steps + glowing amber safety edge strips (batched!)
+    // High-contrast staircase steps: dark riser + grooved light limestone tread with projecting nosing + neon strip on EVERY step!
     const stepLen = len / N_STEPS;
     const stepH = Math.abs(Y) / N_STEPS;
+    const treadH = 0.065;
+    const riserH = Math.max(0.24, stepH + 0.14);
     for (let i = 0; i < N_STEPS; i++) {
       const topY = -i * stepH;
-      const h = Math.max(0.25, stepH + 0.15);
       if (isX) {
         const sx = x0 + (i + 0.5) * stepLen;
-        batch.box(stoneMat, sx, topY - h / 2, mid, stepLen + 0.04, h, width, 0, 2.2);
-        if (i % 4 === 0) batch.box(neonAmber, sx - stepLen * 0.45, topY + 0.02, mid, 0.06, 0.03, width - 0.5);
+        // Dark vertical stone/iron riser body underneath tread
+        batch.box(stairRiser, sx, topY - treadH - riserH / 2, mid, stepLen - 0.01, riserH, width - 0.12, 0, 1.5);
+        // Bright grooved stone tread overhanging by 4 cm at the step edge (+x side = down edge)
+        batch.box(stairTread, sx + 0.02, topY - treadH / 2, mid, stepLen + 0.05, treadH, width - 0.08, 0, 1.4);
+        // Luminous amber safety edge strip on EVERY step edge so depth is unmistakable from above
+        batch.box(neonAmber, sx + stepLen * 0.49, topY + 0.008, mid, 0.045, 0.02, width - 0.36);
       } else {
         const sz = z0 + (i + 0.5) * stepLen;
-        batch.box(stoneMat, mid, topY - h / 2, sz, width, h, stepLen + 0.04, 0, 2.2);
-        if (i % 4 === 0) batch.box(neonAmber, mid, topY + 0.02, sz - stepLen * 0.45, width - 0.5, 0.03, 0.06);
+        batch.box(stairRiser, mid, topY - treadH - riserH / 2, sz, width - 0.12, riserH, stepLen - 0.01, 0, 1.5);
+        batch.box(stairTread, mid, topY - treadH / 2, sz + 0.02, width - 0.08, treadH, stepLen + 0.05, 0, 1.4);
+        batch.box(neonAmber, mid, topY + 0.008, sz + stepLen * 0.49, width - 0.36, 0.02, 0.045);
       }
     }
 
-    // Subterranean enclosing walls + surface safety parapet (1.05 m high) + neon tactical portal archway!
+    // Wrought-iron stepped handrails along both sides of the descending staircase (visual cue + depth)
+    for (let i = 0; i < N_STEPS; i++) {
+      const tMid = (i + 0.5) / N_STEPS;
+      const railY = -i * stepH + 0.85;
+      if (isX) {
+        const rx = x0 + tMid * len;
+        for (const sz of [z0 + 0.25, z1 - 0.25]) {
+          batch.box(ironMat, rx, railY - 0.4, sz, 0.05, 0.8, 0.05);
+          batch.box(ironMat, rx, railY, sz, stepLen + 0.04, 0.06, 0.06);
+          if (i % 2 === 0) batch.box(accentMat, rx, railY + 0.04, sz, stepLen, 0.025, 0.04);
+        }
+      } else {
+        const rz = z0 + tMid * len;
+        for (const sx of [x0 + 0.25, x1 - 0.25]) {
+          batch.box(ironMat, sx, railY - 0.4, rz, 0.05, 0.8, 0.05);
+          batch.box(ironMat, sx, railY, rz, 0.06, 0.06, stepLen + 0.04);
+          if (i % 2 === 0) batch.box(accentMat, sx, railY + 0.04, rz, 0.04, 0.025, stepLen);
+        }
+      }
+    }
+
+    // Subterranean enclosing walls + surface safety parapet (1.08 m high) + neon portal archway
     const paraH = 1.08;
     const archH = 3.25;
     if (isX) {
@@ -281,17 +328,13 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
         collision.addSegment(x0, sz, x1, sz, paraH, -0.2, 'wall');
         batch.box(stoneMat, (x0 + x1) / 2, (Y + paraH) / 2, sz, len + 0.4, Math.abs(Y) + paraH, 0.38, 0, 2.8);
         batch.box(trimMat, (x0 + x1) / 2, paraH + 0.09, sz, len + 0.55, 0.18, 0.52, 0, 2.4);
-        // Neon top guide strip along surface parapet
         batch.box(accentMat, (x0 + x1) / 2, paraH + 0.2, sz, len - 0.4, 0.055, 0.08);
-        // Entry archway pillars at x0
         batch.box(ironMat, x0 + 0.15, archH / 2, sz, 0.32, archH, 0.36);
         batch.box(accentMat, x0 - 0.02, archH / 2 + 0.2, sz, 0.07, archH - 0.6, 0.1);
       }
-      // Archway overhead beam + neon header bar at x0
       batch.box(ironMat, x0 + 0.15, archH + 0.12, mid, 0.42, 0.34, width + 0.65);
       batch.box(accentMat, x0 - 0.07, archH + 0.12, mid, 0.08, 0.16, width + 0.3);
       batch.box(accentMat, x0 + 0.37, archH + 0.12, mid, 0.08, 0.16, width + 0.3);
-      // Back parapet at deep end (x1) on surface only
       collision.addSegment(x1, z0, x1, z1, paraH, -0.2, 'wall');
       batch.box(stoneMat, x1, paraH / 2, mid, 0.42, paraH + 0.2, width + 0.45, 0, 2.6);
       batch.box(trimMat, x1, paraH + 0.12, mid, 0.54, 0.18, width + 0.6, 0, 2.4);
@@ -303,7 +346,6 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
         batch.box(stoneMat, sx, (Y + paraH) / 2, (z0 + z1) / 2, 0.38, Math.abs(Y) + paraH, len + 0.4, 0, 2.8);
         batch.box(trimMat, sx, paraH + 0.09, (z0 + z1) / 2, 0.52, 0.18, len + 0.55, 0, 2.4);
         batch.box(accentMat, sx, paraH + 0.2, (z0 + z1) / 2, 0.08, 0.055, len - 0.4);
-        // Entry archway pillars at z0
         batch.box(ironMat, sx, archH / 2, z0 + 0.15, 0.36, archH, 0.32);
         batch.box(accentMat, sx, archH / 2 + 0.2, z0 - 0.02, 0.1, archH - 0.6, 0.07);
       }
@@ -323,7 +365,7 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
     const link = levels.addLink(name, 0, targetReg, path, stairReg);
     link.closed = true;
 
-    // Paid iron-bar gate with neon lock bar + glowing neon sign at top entrance
+    // Paid iron-bar gate with tight end overlap so players cannot clip around jambs
     const gx = isX ? x0 + 0.15 : mid, gz = isX ? mid : z0 + 0.15;
     const gateRot = isX ? Math.PI / 2 : 0;
     const gateGroup = new THREE.Group();
@@ -332,12 +374,12 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
     const gBatch = createStaticBatcher();
     const barCount = 7;
     for (let i = 0; i < barCount; i++) {
-      const bx = -width / 2 + 0.3 + (i / (barCount - 1)) * (width - 0.6);
+      const bx = -width / 2 + 0.25 + (i / (barCount - 1)) * (width - 0.5);
       gBatch.cyl(ironMat, bx, 1.15, 0, 0.035, 0.035, 2.3, 6);
     }
-    gBatch.box(ironMat, 0, 1.1, 0, width - 0.2, 0.12, 0.09);
-    gBatch.box(ironMat, 0, 2.25, 0, width - 0.15, 0.12, 0.1);
-    gBatch.box(accentMat, 0, 2.15, 0, width - 0.35, 0.06, 0.12);
+    gBatch.box(ironMat, 0, 1.1, 0, width - 0.1, 0.12, 0.09);
+    gBatch.box(ironMat, 0, 2.25, 0, width - 0.1, 0.12, 0.1);
+    gBatch.box(accentMat, 0, 2.15, 0, width - 0.25, 0.06, 0.12);
     gBatch.build(gateGroup);
 
     const zi = zoneIndexByName(zoneName);
@@ -352,12 +394,13 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
     gateGroup.add(sign1, sign2);
     root.add(gateGroup);
 
+    // Extend collision 0.35 m past stairwell inner width so it overlaps cleanly with side parapets
     const seg = isX
-      ? collision.addSegment(gx, z0, gx, z1, 2.5, -0.2, 'wall')
-      : collision.addSegment(x0, gz, x1, gz, 2.5, -0.2, 'wall');
+      ? collision.addSegment(gx, z0 - 0.35, gx, z1 + 0.35, 2.8, -0.4, 'wall')
+      : collision.addSegment(x0 - 0.35, gz, x1 + 0.35, gz, 2.8, -0.4, 'wall');
 
-    const hitA = isX ? { x: gx - 1.0, z: mid, y: 0 } : { x: mid, z: gz - 1.0, y: 0 };
-    const hitB = isX ? { x: gx + 1.0, z: mid, y: 0 } : { x: mid, z: gz + 1.0, y: 0 };
+    const hitA = isX ? { x: gx - 1.1, z: mid, y: 0 } : { x: mid, z: gz - 1.1, y: 0 };
+    const hitB = isX ? { x: gx + 1.1, z: mid, y: 0 } : { x: mid, z: gz + 1.1, y: 0 };
     const doorObj = {
       name: zoneName,
       price,
@@ -377,11 +420,8 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
     addTorch(isX ? x0 + 3.0 : mid, isX ? mid : z0 + 3.0, -1.4);
   }
 
-  // Stair A : Esplanade -> Casemates du Front Royal
   addStairwell({ name: 'Escalier Esplanade -> Casemates', targetReg: regCas, x0: -54, x1: -40, z0: -101, z1: -97, dir: '+x', zoneName: 'Casemates du Front Royal' });
-  // Stair B : Cour d'Honneur Nord -> Souterrains de l'Arsenal
   addStairwell({ name: 'Escalier Cour Nord -> Arsenal', targetReg: regArs, x0: 84, x1: 98, z0: 42, z1: 46, dir: '+x', zoneName: "Souterrains de l'Arsenal" });
-  // Stair C : Cour d'Honneur Sud -> Souterrains de l'Arsenal
   addStairwell({ name: 'Escalier Cour Sud -> Arsenal', targetReg: regArs, x0: 73, x1: 77, z0: 99, z1: 113, dir: '+z', zoneName: "Souterrains de l'Arsenal" });
 
   // ------------------------------------------------------------------ 3. Underground tunnel gate (Casemates <-> Arsenal at z = -20)
@@ -397,8 +437,8 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
     const bx = -5.4 + (i / 8) * 10.8;
     tBatch.cyl(ironMat, bx, WALL_H / 2, 0, 0.045, 0.045, WALL_H, 6);
   }
-  tBatch.box(ironMat, 0, 1.4, 0, 11.6, 0.14, 0.1);
-  tBatch.box(ironMat, 0, WALL_H - 0.15, 0, 11.6, 0.16, 0.14);
+  tBatch.box(ironMat, 0, 1.4, 0, 11.8, 0.14, 0.1);
+  tBatch.box(ironMat, 0, WALL_H - 0.15, 0, 11.8, 0.16, 0.14);
   tBatch.box(neonViolet, 0, WALL_H - 0.3, 0, 11.2, 0.07, 0.16);
   tBatch.build(tGate);
 
@@ -411,7 +451,7 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
   s2.position.set(0, 1.8, 0.16);
   tGate.add(s1, s2);
   root.add(tGate);
-  const tSeg = collision.addSegment(38, -20, 50, -20, H_TOP, Y0, 'wall');
+  const tSeg = collision.addSegment(37.5, -20, 50.5, -20, H_TOP, Y0, 'wall');
   addDoor({
     name: "Galerie de l'Arsenal",
     price: 1500,
@@ -426,9 +466,8 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
     area: 'basement',
   });
 
-  // Finalize all static basement masonry, floors, pillars, steps & neon tubes into merged GPU-only meshes!
   batch.build(root, {
-    receiveShadowMats: new Set([stoneMat, floorMat, trimMat]),
+    receiveShadowMats: new Set([stoneMat, floorMat, trimMat, stairTread, stairRiser]),
   });
 
   // ------------------------------------------------------------------ 4. Underground item spots & zombie spawns
@@ -442,7 +481,6 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
   ];
 
   const arsSpots = [
-    // Pack-a-Punch centered on the neon sanctuary dais!
     { kind: 'pap', x: 65, z: 72, yaw: 0 },
     { kind: 'station', x: 37.5, z: 62, yaw: Math.PI / 2 },
     { kind: 'wall:magnum', x: 37.0, z: 90, yaw: Math.PI / 2 },
@@ -452,13 +490,11 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
   ];
 
   const spawns = [
-    // Casemates spawns
     { x: -32, z: -76, y: Y, zone: ziCas, region: regCas },
     { x: -14, z: -100, y: Y, zone: ziCas, region: regCas },
     { x: 10, z: -76, y: Y, zone: ziCas, region: regCas },
     { x: 28, z: -98, y: Y, zone: ziCas, region: regCas },
     { x: 44, z: -48, y: Y, zone: ziCas, region: regCas },
-    // Arsenal spawns
     { x: 44, z: 10, y: Y, zone: ziArs, region: regArs },
     { x: 46, z: 50, y: Y, zone: ziArs, region: regArs },
     { x: 64, z: 110, y: Y, zone: ziArs, region: regArs },
@@ -510,7 +546,6 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
     return new THREE.Vector3(pick.x, pick.y, pick.z);
   }
 
-  // Build dedicated neon blueprint 2D image for M map when underground
   function buildMapImage(halfX, halfZ, scale = 2) {
     const cv = document.createElement('canvas');
     cv.width = Math.round(halfX * 2 * scale);
@@ -520,13 +555,11 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
     ctx.fillRect(0, 0, cv.width, cv.height);
     const toPx = (x, z) => [(x + halfX) * scale, (z + halfZ) * scale];
 
-    // Tactical grid
     ctx.strokeStyle = 'rgba(0,229,255,0.06)';
     ctx.lineWidth = 1;
     for (let x = -halfX; x <= halfX; x += 20) { const [px] = toPx(x, 0); ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, cv.height); ctx.stroke(); }
     for (let z = -halfZ; z <= halfZ; z += 20) { const [, pz] = toPx(0, z); ctx.beginPath(); ctx.moveTo(0, pz); ctx.lineTo(cv.width, pz); ctx.stroke(); }
 
-    // Neon chambers (cyan Casemates, violet Arsenal)
     for (const r of rects) {
       const [x0, z0] = toPx(r.x0, r.z0), [x1, z1] = toPx(r.x1, r.z1);
       const isCas = r.region === regCas;
@@ -540,7 +573,6 @@ export function buildCitadelleBasements({ scene, levels, collision, lightSources
       ctx.strokeRect(x0, z0, x1 - x0, z1 - z0);
       ctx.restore();
     }
-    // Glowing amber stairwells
     for (const st of stairEntries) {
       const [x0, z0] = toPx(st.x0, st.z0), [x1, z1] = toPx(st.x1, st.z1);
       ctx.save();

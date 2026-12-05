@@ -1,13 +1,14 @@
 {
   "name": "zombie-survival-base",
-  "version": "0.115.0",
+  "version": "0.116.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "start": "node server/prod.mjs"
+    "start": "node server/prod.mjs",
+    "audit": "node tools/map-audit.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.2",

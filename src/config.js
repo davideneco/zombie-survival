@@ -62,9 +62,9 @@ export const CITADELLE_SECTOR = {
     // Zone 3 : porte fortifiée & fossé du Front Royal
     { name: 'Front Royal', seed: { x: 45, z: -15 }, doorPrice: 1000, items: ['station', 'wall:ak47', 'wall:p90', 'perk:doubletap', 'perk:bandolier', 'box', 'nvg'] },
     // Zone 4 : Cour d'Honneur Nord (Cadets & Poudrière)
-    { name: "Cour d'Honneur Nord", seed: { x: 90, z: 45 }, doorPrice: 1250, items: ['station', 'wall:rifle', 'wall:scar', 'perk:juggernog', 'perk:mulekick', 'box'] },
+    { name: "Cour d'Honneur Nord", seed: { x: 80, z: 48 }, doorPrice: 1250, items: ['station', 'wall:rifle', 'wall:scar', 'perk:juggernog', 'perk:mulekick', 'box'] },
     // Zone 5 : Cour d'Honneur Sud (Grand Puits & Chapelle Saint-Étienne)
-    { name: "Cour d'Honneur Sud", seed: { x: 75, z: 105 }, doorPrice: 1250, items: ['station', 'wall:lmg', 'wall:saiga', 'perk:phdflopper', 'perk:electriccherry', 'box'] },
+    { name: "Cour d'Honneur Sud", seed: { x: 64, z: 98 }, doorPrice: 1250, items: ['station', 'wall:lmg', 'wall:saiga', 'perk:phdflopper', 'perk:electriccherry', 'box'] },
     // Zone 6 : Front de Secours & Bastion du Roi
     { name: 'Front de Secours', seed: { x: 135, z: 180 }, doorPrice: 1500, items: ['station', 'wall:m249', 'wall:svd', 'perk:stronghold', 'perk:widowswine', 'box', 'nvg'] },
     // Zone 7 : Jardins & Bastion de la Reine

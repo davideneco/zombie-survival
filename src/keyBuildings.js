@@ -485,13 +485,19 @@ export function createKeyBuildings(env) {
       const path = [V(-0.6, vA, ya), V(0, vA, ya), V(ST.run, vA, ym), V(ST.run + 0.6, vA, ym), V(ST.run + 0.6, vB, ym), V(ST.run, vB, ym), V(0, vB, yb), V(-0.6, vB, yb)];
       const link = levels.addLink(`${kb.name} — escalier ${k}`, regs[k - 1], regs[k], path, SR);
       link.kb = id; kb.links.push(link);
-      // visual steps (the walkable surface is the smooth ramp through the tread centres)
-      const rise = (yb - ya) / 2, steps = Math.max(2, Math.round(rise / ST.tread)), tr = ST.run / steps, dk = [floorC[0] * 0.75, floorC[1] * 0.75, floorC[2] * 0.75], rc = [floorC[0] * 0.55, floorC[1] * 0.55, floorC[2] * 0.55];
+      // visual steps (high-contrast treads + dark risers + step nosing so stairs read clearly from above & below)
+      const rise = (yb - ya) / 2, steps = Math.max(2, Math.round(rise / ST.tread)), tr = ST.run / steps;
+      const dk = [Math.min(1, floorC[0] * 1.15), Math.min(1, floorC[1] * 1.12), Math.min(1, floorC[2] * 1.05)];
+      const rc = [floorC[0] * 0.34, floorC[1] * 0.32, floorC[2] * 0.28];
+      const nc = [0.16, 0.13, 0.1];
       for (const [lane, v0, v1] of [['A', vA0, vA1], ['B', vB0, vB1]]) {
         const y0 = lane === 'A' ? ya : ym, dirS = lane === 'A' ? 1 : -1;
         for (let i = 0; i < steps; i++) {
-          const sa0 = lane === 'A' ? i * tr : ST.run - i * tr, sa1 = lane === 'A' ? (i + 1) * tr : ST.run - (i + 1) * tr, top = y0 + (rise * (i + 0.5)) / steps, prev = i === 0 ? y0 : y0 + (rise * (i - 0.5)) / steps;
-          quadN(F, V(sa0, v0, top), V(sa1, v0, top), V(sa1, v1, top), V(sa0, v1, top), [0, 1, 0], dk);
+          const sa0 = lane === 'A' ? i * tr : ST.run - i * tr, sa1 = lane === 'A' ? (i + 1) * tr : ST.run - (i + 1) * tr;
+          const top = y0 + (rise * (i + 0.5)) / steps, prev = i === 0 ? y0 : y0 + (rise * (i - 0.5)) / steps;
+          const edgeS = sa0 + dirS * Math.min(0.05, tr * 0.16);
+          quadN(F, V(sa0, v0, top), V(edgeS, v0, top), V(edgeS, v1, top), V(sa0, v1, top), [0, 1, 0], nc);
+          quadN(F, V(edgeS, v0, top), V(sa1, v0, top), V(sa1, v1, top), V(edgeS, v1, top), [0, 1, 0], dk);
           quadN(F, V(sa0, v0, prev), V(sa0, v1, prev), V(sa0, v1, top), V(sa0, v0, top), [-eS[0] * dirS, 0, -eS[1] * dirS], rc, [0, 0, 1, 0, 1, 0.2, 0, 0.2]);
         }
       }

@@ -2,6 +2,14 @@
 
 Chaque changement est poussé sur `main` (déploiement Render) avec un nouveau numéro de version et sa description ici.
 
+## v0.116.0 (2026-12-05)
+- Ajout des agents spécialisés `map-builder` et `map-qa-tester`, de la compétence `map-audit` et du script `npm run audit` (`tools/map-audit.mjs`) qui contrôle automatiquement les fuites de zones portes fermées, les contournements de portes payantes, les bâtiments creux sans intérieur, la continuité des escaliers et les budgets GPU/CPU.
+- Citadelle — zéro ouverture creuse ni contournement : encadrement en pierre de toutes les brèches de remparts/murs, synthétisation de passages voûtés fermés sous les porteries, chaînage des chemins/tunnels et verrouillage de `chooseDoor` sur les bâtiments traversés par un tunnel (corrige la fuite `Caserne Ouest` et débloque les 8 zones de surface + 2 sous-sols).
+- Citadelle — escaliers lisibles & trémies dégagées : marches rainurées antidérapantes à fort contraste giron/contremarche avec nez de marche lumineux ambre, mains courantes fer/néon sur chaque escalier, et soustraction exacte des trémies sur les pelouses et allées.
+- Citadelle — décorations historiques Vauban : ajout par batching statique GPU-only des canons en bronze avec boulets, guérites octogonales, fontaines, mâts/drapeaux, abris de commandement, jardinières, bancs et caisses tactiques dans chaque cour.
+- Vérifié : `npx vite build`, audit headless `npm run audit -- --map citadelle` (0 fuite, 0 contournement, 0 zone/machine inaccessible, 0 bâtiment creux, 192 draw calls, 143 396 tris, 182.9 MB heap, 0.3 ms update, 0 erreur) avec 5 captures inspectées, et `npm run audit -- --map strasbourg` (0 fuite, 0 contournement, 0 erreur).
+- Non vérifié : partie complète manuelle à plusieurs vagues ni test réseau relais sur cette passe ; sur `strasbourg` (carte non modifiée), `perf.calls` brut au spawn debug dépasse le seuil de 300 appels GPU (488).
+
 ## v0.115.0 (2026-12-05)
 - **Persistance anti-redémarrage Render + Neon PostgreSQL (`server/accounts.mjs`, `render.yaml`, `.env.example`)** :
   - Secret de session dérivé de façon déterministe de `DATABASE_URL` (si `AUTH_SECRET` n'est pas défini manuellement) : les sessions JWT ne sont plus invalidées quand le serveur Render redémarre ou sort de veille.

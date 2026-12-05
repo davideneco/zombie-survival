@@ -19,6 +19,7 @@ import { makeSkyDome } from '../sky.js';
 import { makePerkMachine, makeAmmoStation, makeWallBuy, addPosts, makeMysteryBox, makePackAPunch, makeNvgStation, castShadowBiggest } from '../machines.js';
 import { buildCitadelleBasements } from './basements.js';
 import { createCitadelleMaterials, createStaticBatcher } from './materials.js';
+import { buildCitadelleDecorations } from './decorations.js';
 
 // =====================================================================
 //  Citadelle de Besançon (forteresse Vauban — données OSM + IGN BD TOPO)
@@ -204,65 +205,112 @@ export async function buildCitadelleWorld(scene, renderer) {
     }
   }
 
-  // Green lawns / parks inside the Citadelle
-  {
-    const grassMat = new THREE.MeshStandardMaterial({ color: 0x263423, roughness: 0.96, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-    const pos = [], idx = [];
-    for (const pk of data.parks || []) {
-      const pts = cleanRing(pk.pts);
-      if (pts.length < 3) continue;
-      const cx = pts.reduce((s, p) => s + p[0], 0) / pts.length, cz = pts.reduce((s, p) => s + p[1], 0) / pts.length;
-      if (!inCitadel(cx, cz)) continue;
-      try {
-        const tris = THREE.ShapeUtils.triangulateShape(pts.map(([x, z]) => new THREE.Vector2(x, z)), []);
-        const base = pos.length / 3;
-        for (const [x, z] of pts) pos.push(x, 0.012, z);
-        for (const [a, b, c] of tris) idx.push(base + a, base + c, base + b);
-      } catch {}
-    }
-    if (pos.length) {
-      const gg = new THREE.BufferGeometry();
-      gg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      gg.setIndex(idx);
-      gg.computeVertexNormals();
-      const gm = new THREE.Mesh(gg, grassMat);
-      gm.receiveShadow = true;
-      scene.add(gm);
+  // ------------------------------------------------------------------ 2. Roads, Gatehouse Passages & Buildings Filtering
+  const surfacePaths = (data.roads || []).filter((r) => !r.tunnel && (r.layer ?? 0) >= 0);
+
+  const blds = [];
+  const bgBlds = [];
+  for (const b of data.buildings || []) {
+    if (b.tags?.wall === 'no') continue;
+    const pts = cleanRing(b.pts);
+    if (pts.length < 3 || Math.abs(polyArea(pts)) < 18) continue;
+    const cx = pts.reduce((s, p) => s + p[0], 0) / pts.length;
+    const cz = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+    if (inCitadel(cx, cz)) {
+      blds.push({ ...b, pts, cx, cz, h: b.ignH ?? b.h ?? 9.5 });
+    } else {
+      bgBlds.push({ ...b, pts, cx, cz, h: b.ignH ?? b.h ?? 9.5 });
     }
   }
 
-  // ------------------------------------------------------------------ 2. Roads & Passages
-  // Non-tunnel surface paths inside the Citadelle (both rendered as stone walkways and used to carve openings in walls/buildings)
-  const surfacePaths = (data.roads || []).filter((r) => !r.tunnel && (r.layer ?? 0) >= 0);
+  const insideBuilding = (x, z) => {
+    for (const b of blds) if (pointInPoly(x, z, b.pts)) return true;
+    return false;
+  };
+
+  // Stitch consecutive road/tunnel fragments so OSM passages terminating right on a facade edge stay continuous
+  const stitchedPaths = [];
   {
-    const pathMat = new THREE.MeshStandardMaterial({ color: 0x777063, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-    const pos = [], idx = [];
-    for (const r of surfacePaths) {
-      const hw = Math.max(1.1, (r.width || (r.type === 'service' ? 4.2 : 2.8)) / 2);
-      for (let i = 0; i < r.pts.length - 1; i++) {
-        const [ax, az] = r.pts[i], [bx, bz] = r.pts[i + 1];
-        if (!inCitadel(ax, az) && !inCitadel(bx, bz)) continue;
-        const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz);
-        if (len < 0.1) continue;
-        const nx = (-dz / len) * hw, nz = (dx / len) * hw;
-        const base = pos.length / 3;
-        pos.push(ax + nx, 0.018, az + nz, ax - nx, 0.018, az - nz, bx - nx, 0.018, bz - nz, bx + nx, 0.018, bz + nz);
-        idx.push(base, base + 2, base + 1, base, base + 3, base + 2);
+    const segRoutes = (data.roads || []).filter((r) => (r.layer ?? 0) >= 0 && r.pts?.length >= 2);
+    const used = new Uint8Array(segRoutes.length);
+    const samePt = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.2;
+    for (let s = 0; s < segRoutes.length; s++) {
+      if (used[s]) continue;
+      used[s] = 1;
+      let chain = segRoutes[s].pts.slice();
+      const width = segRoutes[s].width || (segRoutes[s].type === 'service' ? 4.2 : 3.4);
+      let extended = true;
+      while (extended) {
+        extended = false;
+        for (let k = 0; k < segRoutes.length; k++) {
+          if (used[k]) continue;
+          const p = segRoutes[k].pts;
+          if (samePt(chain[chain.length - 1], p[0])) { chain.push(...p.slice(1)); used[k] = 1; extended = true; }
+          else if (samePt(chain[chain.length - 1], p[p.length - 1])) { chain.push(...p.slice(0, -1).reverse()); used[k] = 1; extended = true; }
+          else if (samePt(chain[0], p[p.length - 1])) { chain = [...p.slice(0, -1), ...chain]; used[k] = 1; extended = true; }
+          else if (samePt(chain[0], p[0])) { chain = [...p.slice(1).reverse(), ...chain]; used[k] = 1; extended = true; }
+        }
+      }
+      stitchedPaths.push({ pts: chain, width });
+    }
+  }
+
+  // Synthesize enclosed vaulted gatehouse passages where footpaths cross completely through gatehouse buildings
+  const gatehousePassages = [];
+  for (const r of stitchedPaths) {
+    const samples = [];
+    for (let i = 0; i < r.pts.length - 1; i++) {
+      const [ax, az] = r.pts[i], [bx, bz] = r.pts[i + 1];
+      const l = Math.hypot(bx - ax, bz - az);
+      if (l < 0.05) continue;
+      const steps = Math.max(1, Math.ceil(l / 0.65));
+      for (let k = i === 0 ? 0 : 1; k <= steps; k++) {
+        const t = k / steps;
+        const px = ax + (bx - ax) * t, pz = az + (bz - az) * t;
+        samples.push([px, pz, inCitadel(px, pz) && insideBuilding(px, pz)]);
       }
     }
-    if (pos.length) {
-      const pg = new THREE.BufferGeometry();
-      pg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      pg.setIndex(idx);
-      pg.computeVertexNormals();
-      const pm = new THREE.Mesh(pg, pathMat);
-      pm.receiveShadow = true;
-      scene.add(pm);
+    let i = 0;
+    while (i < samples.length) {
+      if (!samples[i][2]) { i++; continue; }
+      let j = i;
+      while (j < samples.length && samples[j][2]) j++;
+      if (i > 0 && j < samples.length) {
+        const iOut = i - 2 >= 0 && !samples[i - 2][2] ? i - 2 : i - 1;
+        const jOut = j + 1 < samples.length && !samples[j + 1][2] ? j + 1 : j;
+        const entry = samples[iOut], exit = samples[jOut];
+        const span = Math.hypot(exit[0] - entry[0], exit[1] - entry[1]);
+        if (span >= 1.8 && span <= 28) {
+          const pts = [[entry[0], entry[1]]];
+          for (let k = i; k < j; k += 2) pts.push([samples[k][0], samples[k][1]]);
+          pts.push([exit[0], exit[1]]);
+          gatehousePassages.push({ pts, width: Math.max(3.6, r.width || 4.0) });
+        }
+      }
+      i = j;
     }
   }
 
-  // Passages (explicit building_passage tunnels + building crossings)
-  const passages = preparePassages(data.passages || []);
+  // Extend explicit OSM passages slightly past exterior facade vertices when safe (outside buildings)
+  const extendedExplicitPassages = (data.passages || []).map((p) => {
+    const pts = p.pts ? p.pts.map((pt) => [pt[0], pt[1]]) : [];
+    if (pts.length >= 2) {
+      const a = pts[0], b = pts[1], l0 = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (l0 > 0.2) {
+        const ex = a[0] - ((b[0] - a[0]) / l0) * 1.4, ez = a[1] - ((b[1] - a[1]) / l0) * 1.4;
+        if (!insideBuilding(ex, ez) && inCitadel(ex, ez)) pts.unshift([ex, ez]);
+      }
+      const n = pts.length, c = pts[n - 2], d = pts[n - 1], l1 = Math.hypot(d[0] - c[0], d[1] - c[1]);
+      if (l1 > 0.2) {
+        const ex = d[0] + ((d[0] - c[0]) / l1) * 1.4, ez = d[1] + ((d[1] - c[1]) / l1) * 1.4;
+        if (!insideBuilding(ex, ez) && inCitadel(ex, ez)) pts.push([ex, ez]);
+      }
+    }
+    return { ...p, pts };
+  });
+
+  // Passages (explicit building_passage tunnels + courtyard gatehouse crossings)
+  const passages = preparePassages([...extendedExplicitPassages, ...gatehousePassages]);
   const { axisInside } = passages;
 
   // ------------------------------------------------------------------ 3. Vauban Limestone PBR Ramparts, Battlements & Neon Archways
@@ -302,12 +350,17 @@ export async function buildCitadelleWorld(scene, renderer) {
     collision.addSegment(ax, az, bx, bz, Infinity, -0.25, 'wall');
   }
 
-  // Internal walls (city_wall, wall, retaining_wall) with automatic 5.6 m openings where footpaths cross
+  // Internal walls (city_wall, wall, retaining_wall) with automatic 5.6 m framed openings where footpaths or tunnels cross
+  const wallCuttingPaths = [
+    ...(data.roads || []).filter((r) => (r.layer ?? 0) >= 0),
+    ...(data.passages || []),
+    ...gatehousePassages,
+  ];
   const internalWallCuts = (ax, az, bx, bz) => {
     const len = Math.hypot(bx - ax, bz - az);
     if (len < 0.5) return [];
     const cuts = [];
-    for (const r of surfacePaths) {
+    for (const r of wallCuttingPaths) {
       for (let k = 0; k < r.pts.length - 1; k++) {
         const [cx, cz] = r.pts[k], [dx, dz] = r.pts[k + 1];
         const t = segInt(ax, az, bx, bz, cx, cz, dx, dz);
@@ -351,21 +404,28 @@ export async function buildCitadelleWorld(scene, renderer) {
         rampartBatch.box(mats.coping, (sx + ex) / 2, h + 0.12, (sz + ez) / 2, segLen + 0.12, 0.24, thick + 0.24, ry, 2.8);
         collision.addSegment(sx, sz, ex, ez, Math.max(h, 4.5), -0.25, 'wall');
       }
-      // Arch lintel + stone jamb pillars + neon under-strip over carved gateways in city_wall
-      if (w.kind === 'city_wall') {
-        for (const [c0, c1] of cuts) {
-          const clen = (c1 - c0) * len;
-          if (clen < 1 || clen > 8) continue;
-          const sx = ax + dx * c0, sz = az + dz * c0, ex = ax + dx * c1, ez = az + dz * c1;
-          const gmx = (sx + ex) / 2, gmz = (sz + ez) / 2;
+      // Frame EVERY cut opening (city_wall, wall, retaining_wall) with solid stone jamb pilasters + arch lintel / wrought-iron overhead beam
+      for (const [c0, c1] of cuts) {
+        const clen = (c1 - c0) * len;
+        if (clen < 1 || clen > 9) continue;
+        const sx = ax + dx * c0, sz = az + dz * c0, ex = ax + dx * c1, ez = az + dz * c1;
+        const gmx = (sx + ex) / 2, gmz = (sz + ez) / 2;
+        rampartBatch.box(mats.coping, sx, h / 2, sz, 0.56, h, thick + 0.28, ry, 2.4);
+        rampartBatch.box(mats.coping, ex, h / 2, ez, 0.56, h, thick + 0.28, ry, 2.4);
+        rampartBatch.box(mats.coping, sx, h + 0.22, sz, 0.68, 0.18, thick + 0.4, ry, 2.2);
+        rampartBatch.box(mats.coping, ex, h + 0.22, ez, 0.68, 0.18, thick + 0.4, ry, 2.2);
+        if (w.kind === 'city_wall') {
           rampartBatch.box(mats.rampart, gmx, h - 0.65, gmz, clen + 0.3, 1.3, thick, ry, 2.8);
           rampartBatch.box(mats.coping, gmx, h + 0.14, gmz, clen + 0.45, 0.28, thick + 0.3, ry, 2.4);
-          // Framed stone pilasters on left/right of gateway
-          rampartBatch.box(mats.coping, sx, h / 2, sz, 0.5, h, thick + 0.25, ry, 2.4);
-          rampartBatch.box(mats.coping, ex, h / 2, ez, 0.5, h, thick + 0.25, ry, 2.4);
-          // Warm tactical neon guidance bar beneath the stone archway
           rampartBatch.box(mats.neonAmber, gmx, h - 1.33, gmz, clen - 0.4, 0.08, 0.14, ry);
           lightSources.push({ x: gmx, y: h - 1.5, z: gmz, color: 0xffaa44, intensity: 7.5, dist: 16, base: 7.5 });
+        } else {
+          // Framed wrought-iron gateway archway over non-city_wall openings
+          const archTop = Math.max(h + 0.2, 3.15);
+          rampartBatch.box(mats.iron, sx, archTop / 2, sz, 0.14, archTop, 0.14, ry);
+          rampartBatch.box(mats.iron, ex, archTop / 2, ez, 0.14, archTop, 0.14, ry);
+          rampartBatch.box(mats.iron, gmx, archTop, gmz, clen + 0.25, 0.18, 0.18, ry);
+          rampartBatch.box(mats.neonAmber, gmx, archTop - 0.11, gmz, clen - 0.3, 0.05, 0.1, ry);
         }
       }
     }
@@ -376,52 +436,10 @@ export async function buildCitadelleWorld(scene, renderer) {
   });
 
   // ------------------------------------------------------------------ 4. Citadelle Buildings + Key Buildings + Interiors
-  const blds = [];
-  const bgBlds = [];
-  for (const b of data.buildings || []) {
-    if (b.tags?.wall === 'no') continue;
-    const pts = cleanRing(b.pts);
-    if (pts.length < 3 || Math.abs(polyArea(pts)) < 18) continue;
-    const cx = pts.reduce((s, p) => s + p[0], 0) / pts.length;
-    const cz = pts.reduce((s, p) => s + p[1], 0) / pts.length;
-    if (inCitadel(cx, cz)) {
-      blds.push({ ...b, pts, cx, cz, h: b.ignH ?? b.h ?? 9.5 });
-    } else {
-      bgBlds.push({ ...b, pts, cx, cz, h: b.ignH ?? b.h ?? 9.5 });
-    }
-  }
-
-  // Also detect building crossings by surface footpaths that aren't already in data.passages
-  const roadPassages = [];
-  for (const r of surfacePaths) {
-    for (let k = 0; k < r.pts.length - 1; k++) {
-      const [cx, cz] = r.pts[k], [dx, dz] = r.pts[k + 1];
-      if (!inCitadel(cx, cz) && !inCitadel(dx, dz)) continue;
-      roadPassages.push([[cx, cz], [dx, dz]]);
-    }
-  }
-  const edgeRoadCuts = (ax, az, bx, bz) => {
+  // Cut building facades ONLY for true under-building passages (never random footpath cuts into non-room hollow buildings!)
+  const cutsAt = (ax, az, bx, bz) => {
     const len = Math.hypot(bx - ax, bz - az);
-    const cuts = len >= 0.05 ? cutIntervals(passages, ax, az, bx, bz, axisInside) : [];
-    for (const [p0, p1] of roadPassages) {
-      const t = segInt(ax, az, bx, bz, p0[0], p0[1], p1[0], p1[1]);
-      if (t != null) {
-        const ht = Math.min(0.45, 2.0 / Math.max(len, 1));
-        cuts.push([Math.max(0, t - ht), Math.min(1, t + ht)]);
-      }
-    }
-    cuts.sort((a, b) => a[0] - b[0]);
-    const out = [];
-    for (const c of cuts) {
-      if (!out.length || c[0] > out[out.length - 1][1]) out.push([c[0], c[1]]);
-      else out[out.length - 1][1] = Math.max(out[out.length - 1][1], c[1]);
-    }
-    return out;
-  };
-
-  const insideBuilding = (x, z) => {
-    for (const b of blds) if (pointInPoly(x, z, b.pts)) return true;
-    return false;
+    return len >= 0.05 ? cutIntervals(passages, ax, az, bx, bz, axisInside) : [];
   };
 
   const doors = [];
@@ -436,6 +454,10 @@ export async function buildCitadelleWorld(scene, renderer) {
     if (!IN?.enabled || (h || 0) < IN.minHeight) return null;
     const area = Math.abs(polyArea(pts));
     if (area < IN.minArea || area > IN.maxArea || !interiors.valid(pts)) return null;
+    for (let i = 0; i < pts.length; i++) {
+      const [ax, az] = pts[i], [bx, bz] = pts[(i + 1) % pts.length];
+      if (cutsAt(ax, az, bx, bz).length > 0) return null;
+    }
     let best = null, bestS = -1;
     for (let i = 0; i < pts.length; i++) {
       const [ax, az] = pts[i], [bx, bz] = pts[(i + 1) % pts.length], dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz);
@@ -447,7 +469,7 @@ export async function buildCitadelleWorld(scene, renderer) {
       if (!free(0, 1.5) || !free(0, 3.8) || !free(-IN.door / 2, 1.2) || !free(IN.door / 2, 1.2)) continue;
       if (distToPassage(passages, mx, mz) < 4) continue;
       const t0 = 0.5 - IN.door / 2 / len, t1 = 0.5 + IN.door / 2 / len;
-      if (edgeRoadCuts(ax, az, bx, bz).some(([c0, c1]) => c1 > t0 - 0.05 && c0 < t1 + 0.05)) continue;
+      if (cutsAt(ax, az, bx, bz).some(([c0, c1]) => c1 > t0 - 0.05 && c0 < t1 + 0.05)) continue;
       const sc = len + dHash(mx, mz) * 2;
       if (sc > bestS) { bestS = sc; best = { i, t0, t1 }; }
     }
@@ -459,12 +481,13 @@ export async function buildCitadelleWorld(scene, renderer) {
     chooseDoor,
     polyArea,
     streetFree: (x, z) => !insideBuilding(x, z) && inCitadel(x, z),
-    cutsAt: edgeRoadCuts,
+    cutsAt,
     skip: (k) => (blds[k].tags?.amenity === 'place_of_worship') || blds[k].id === 234274744,
   });
 
   const facadeSegs = [];
   const roomQueue = [];
+  const doorTrimBatch = createStaticBatcher();
   for (const [k, bld] of blds.entries()) {
     const pts = bld.pts;
     const door = chooseDoor(pts, bld.h);
@@ -473,7 +496,7 @@ export async function buildCitadelleWorld(scene, renderer) {
     for (let i = 0; i < pts.length; i++) {
       const [ax, az] = pts[i], [bx, bz] = pts[(i + 1) % pts.length];
       const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz);
-      const cuts = edgeRoadCuts(ax, az, bx, bz);
+      const cuts = cutsAt(ax, az, bx, bz);
       if (door && door.i === i) { cuts.push([door.t0, door.t1]); cuts.sort((p, q) => p[0] - q[0]); }
       for (const kw of keyBuildings.windowsOf(k)) if (kw.i === i) { cuts.push(kw.cut); cuts.sort((p, q) => p[0] - q[0]); }
       edgeCuts.push(cuts);
@@ -483,6 +506,22 @@ export async function buildCitadelleWorld(scene, renderer) {
       if (t < 1) solid.push([t, 1]);
       for (const [t0, t1] of solid) {
         if ((t1 - t0) * len > 0.05) collision.addSegment(ax + dx * t0, az + dz * t0, ax + dx * t1, az + dz * t1, Infinity, -0.25, 'wall');
+      }
+      if (door && door.i === i) {
+        // Exterior stone doorway frame + porch light around every walkable building entrance
+        const p0x = ax + dx * door.t0, p0z = az + dz * door.t0;
+        const p1x = ax + dx * door.t1, p1z = az + dz * door.t1;
+        const dw = Math.hypot(p1x - p0x, p1z - p0z);
+        const mx = (p0x + p1x) / 2, mz = (p0z + p1z) / 2;
+        const ry = -Math.atan2(dz, dx);
+        let nx = dz / len, nz = -dx / len;
+        if (pointInPoly(mx + nx * 0.3, mz + nz * 0.3, pts)) { nx = -nx; nz = -nz; }
+        const dh = IN.doorHeight || 2.85;
+        doorTrimBatch.box(mats.coping, p0x + nx * 0.14, dh / 2, p0z + nz * 0.14, 0.24, dh, 0.32, ry, 1.8);
+        doorTrimBatch.box(mats.coping, p1x + nx * 0.14, dh / 2, p1z + nz * 0.14, 0.24, dh, 0.32, ry, 1.8);
+        doorTrimBatch.box(mats.coping, mx + nx * 0.16, dh + 0.16, mz + nz * 0.16, dw + 0.52, 0.32, 0.38, ry, 1.8);
+        doorTrimBatch.box(mats.oakDark, mx + nx * 0.08, 0.03, mz + nz * 0.08, dw + 0.1, 0.06, 0.28, ry);
+        doorTrimBatch.box(mats.neonAmber, mx + nx * 0.22, dh + 0.04, mz + nz * 0.22, dw - 0.1, 0.05, 0.08, ry);
       }
       if (len < 0.3 || keyBuildings.isKey(k)) continue;
       facadeSegs.push([ax, az, bx, bz, dz / len, -dx / len, Math.max(1, Math.round(len / BAY_W)), len]);
@@ -501,6 +540,7 @@ export async function buildCitadelleWorld(scene, renderer) {
     });
     if (door) roomQueue.push({ pts, edgeCuts, door });
   }
+  doorTrimBatch.build(scene, { receiveShadowMats: new Set([mats.coping]) });
   for (const q of roomQueue) interiors.addRoom(q.pts, q.edgeCuts, q.door);
   keyBuildings.prepare();
 
@@ -509,6 +549,80 @@ export async function buildCitadelleWorld(scene, renderer) {
     arch.building(bld.pts, bld.tags || {}, bld.h, () => [], { inSector: false, shop: false, ignH: bld.ignH, style: 'plaster' });
   }
   arch.finish(scene);
+
+  // Enclosed under-building passages (floor-level side walls + ceiling + warm lighting, zero hollow building voids!)
+  const passageRuns = insideRuns(passages, insideBuilding);
+  {
+    const pos = [], nor = [], uv = [], idx = [];
+    const quad = (p0, p1, p2, p3, n, u0, u1, v0, v1) => {
+      const base = pos.length / 3;
+      pos.push(...p0, ...p1, ...p2, ...p3);
+      for (let k = 0; k < 4; k++) nor.push(...n);
+      uv.push(u0, v0, u1, v0, u1, v1, u0, v1);
+      idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    };
+    for (const r of passageRuns) {
+      const P = r.pts, hw = r.hw;
+      let dist = 0;
+      const sides = { L: [], R: [] };
+      for (let k = 0; k < P.length; k++) {
+        const a = P[Math.max(0, k - 1)], b = P[Math.min(P.length - 1, k + 1)];
+        const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1;
+        const nx = -dz / l, nz = dx / l;
+        sides.L.push([P[k][0] + nx * hw, P[k][1] + nz * hw, nx, nz]);
+        sides.R.push([P[k][0] - nx * hw, P[k][1] - nz * hw, -nx, -nz]);
+      }
+      for (let k = 0; k + 1 < P.length; k++) {
+        const seg = Math.hypot(P[k + 1][0] - P[k][0], P[k + 1][1] - P[k][1]);
+        const u0 = dist / 2, u1 = (dist + seg) / 2;
+        dist += seg;
+        for (const side of ['L', 'R']) {
+          const a = sides[side][k], b = sides[side][k + 1];
+          collision.addSegment(a[0], a[1], b[0], b[1], PASSAGE_H, -0.25, 'wall');
+          quad([a[0], 0, a[1]], [b[0], 0, b[1]], [b[0], PASSAGE_H, b[1]], [a[0], PASSAGE_H, a[1]], [-a[2], 0, -a[3]], u0, u1, 0, PASSAGE_H / 2);
+        }
+        const l0 = sides.L[k], l1 = sides.L[k + 1], r0 = sides.R[k], r1 = sides.R[k + 1];
+        quad([l0[0], PASSAGE_H, l0[1]], [l1[0], PASSAGE_H, l1[1]], [r1[0], PASSAGE_H, r1[1]], [r0[0], PASSAGE_H, r0[1]], [0, -1, 0], u0, u1, 0, hw);
+      }
+      const mid = P[Math.floor(P.length / 2)];
+      lightSources.push({ x: mid[0], y: PASSAGE_H - 0.4, z: mid[1], color: 0xffb867, intensity: 9, dist: 10 });
+    }
+    if (pos.length) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      g.setIndex(idx);
+      g.computeBoundingSphere();
+      const passMat = new THREE.MeshStandardMaterial({
+        map: mats.rampart.map, normalMap: mats.rampart.normalMap, color: 0xb0a48e, roughness: 0.9, side: THREE.DoubleSide,
+      });
+      const m = new THREE.Mesh(g, passMat);
+      m.matrixAutoUpdate = false;
+      m.updateMatrix();
+      m.castShadow = m.receiveShadow = true;
+      scene.add(m);
+
+      // Frame entrance and exit mouths of every gatehouse tunnel with stone jambs + lintel
+      const portalBatch = createStaticBatcher();
+      for (const r of passageRuns) {
+        const P = r.pts, hw = r.hw;
+        if (P.length < 2) continue;
+        for (const [endPt, adjPt] of [[P[0], P[1]], [P[P.length - 1], P[P.length - 2]]]) {
+          const dx = adjPt[0] - endPt[0], dz = adjPt[1] - endPt[1], len = Math.hypot(dx, dz) || 1;
+          const nx = -dz / len, nz = dx / len;
+          const ry = -Math.atan2(nz, nx); // align box local X across tunnel width (nx, nz)
+          for (const side of [-1, 1]) {
+            const jx = endPt[0] + nx * side * (hw + 0.14), jz = endPt[1] + nz * side * (hw + 0.14);
+            portalBatch.box(mats.coping, jx, PASSAGE_H / 2, jz, 0.36, PASSAGE_H, 0.42, ry, 2.2);
+          }
+          portalBatch.box(mats.coping, endPt[0], PASSAGE_H + 0.18, endPt[1], hw * 2 + 0.65, 0.36, 0.46, ry, 2.2);
+          portalBatch.box(mats.neonAmber, endPt[0], PASSAGE_H + 0.02, endPt[1], hw * 2 - 0.15, 0.05, 0.12, ry);
+        }
+      }
+      portalBatch.build(scene, { receiveShadowMats: new Set([mats.coping]) });
+    }
+  }
 
   // Set finite y0 = -0.25 on ALL surface collision segments before adding underground basements!
   for (const s of collision.segs) if (s.y0 === -Infinity) s.y0 = -0.25;
@@ -575,8 +689,122 @@ export async function buildCitadelleWorld(scene, renderer) {
   });
   cutGroundHoles(levels.holePolys);
 
+  // Render green lawns AFTER ground holes are cut, subtracting every stairwell opening exactly
+  {
+    const holeBoxes = (levels.holePolys || []).map((poly) => {
+      let hx0 = Infinity, hx1 = -Infinity, hz0 = Infinity, hz1 = -Infinity;
+      for (const [x, z] of poly) {
+        if (x < hx0) hx0 = x; if (x > hx1) hx1 = x;
+        if (z < hz0) hz0 = z; if (z > hz1) hz1 = z;
+      }
+      return [hx0 - 0.1, hx1 + 0.1, hz0 - 0.1, hz1 + 0.1];
+    });
+    const clipPolyHalf = (poly, axis, val, keepLE) => {
+      const out = [];
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i], b = poly[(i + 1) % poly.length];
+        const da = keepLE ? val - a[axis] : a[axis] - val;
+        const db = keepLE ? val - b[axis] : b[axis] - val;
+        if (da >= 0) out.push(a);
+        if ((da >= 0) !== (db >= 0)) {
+          const t = da / (da - db);
+          out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+        }
+      }
+      return out;
+    };
+    const subtractHoles = (tri, boxes) => {
+      let cur = [tri];
+      for (const [hx0, hx1, hz0, hz1] of boxes) {
+        const next = [];
+        for (const t of cur) {
+          let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+          for (const [x, z] of t) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+          if (x1 <= hx0 || x0 >= hx1 || z1 <= hz0 || z0 >= hz1) { next.push(t); continue; }
+          const pushFan = (p) => { for (let k = 1; k + 1 < p.length; k++) next.push([p[0], p[k], p[k + 1]]); };
+          const pL = clipPolyHalf(t, 0, hx0, true); if (pL.length >= 3) pushFan(pL);
+          const pR = clipPolyHalf(t, 0, hx1, false); if (pR.length >= 3) pushFan(pR);
+          const mid = clipPolyHalf(clipPolyHalf(t, 0, hx0, false), 0, hx1, true);
+          if (mid.length >= 3) {
+            const pB = clipPolyHalf(mid, 1, hz0, true); if (pB.length >= 3) pushFan(pB);
+            const pT = clipPolyHalf(mid, 1, hz1, false); if (pT.length >= 3) pushFan(pT);
+          }
+        }
+        cur = next;
+      }
+      return cur;
+    };
+    const grassMat = new THREE.MeshStandardMaterial({ color: 0x263423, roughness: 0.96, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    const pos = [], idx = [];
+    for (const pk of data.parks || []) {
+      const pts = cleanRing(pk.pts);
+      if (pts.length < 3) continue;
+      const cx = pts.reduce((s, p) => s + p[0], 0) / pts.length, cz = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+      if (!inCitadel(cx, cz)) continue;
+      try {
+        const tris = THREE.ShapeUtils.triangulateShape(pts.map(([x, z]) => new THREE.Vector2(x, z)), []);
+        for (const [a, b, c] of tris) {
+          for (const sub of subtractHoles([pts[a], pts[c], pts[b]], holeBoxes)) {
+            const base = pos.length / 3;
+            pos.push(sub[0][0], 0.012, sub[0][1], sub[1][0], 0.012, sub[1][1], sub[2][0], 0.012, sub[2][1]);
+            idx.push(base, base + 1, base + 2);
+          }
+        }
+      } catch {}
+    }
+    if (pos.length) {
+      const gg = new THREE.BufferGeometry();
+      gg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      gg.setIndex(idx);
+      gg.computeVertexNormals();
+      const gm = new THREE.Mesh(gg, grassMat);
+      gm.receiveShadow = true;
+      scene.add(gm);
+    }
+  }
+
+  // Render stone surface walkways AFTER ground holes are cut so no path ribbon bridges across stairwell openings
+  {
+    const pathMat = new THREE.MeshStandardMaterial({ color: 0x777063, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const pos = [], idx = [];
+    const inAnyHole = (x, z) => levels.inHole(x, z);
+    for (const r of surfacePaths) {
+      const hw = Math.max(1.1, (r.width || (r.type === 'service' ? 4.2 : 2.8)) / 2);
+      for (let i = 0; i < r.pts.length - 1; i++) {
+        const [ax, az] = r.pts[i], [bx, bz] = r.pts[i + 1];
+        if (!inCitadel(ax, az) && !inCitadel(bx, bz)) continue;
+        const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz);
+        if (len < 0.1) continue;
+        const nx = (-dz / len) * hw, nz = (dx / len) * hw;
+        const nSteps = Math.max(1, Math.ceil(len));
+        for (let k = 0; k < nSteps; k++) {
+          const t0 = k / nSteps, t1 = (k + 1) / nSteps;
+          const p0x = ax + dx * t0, p0z = az + dz * t0;
+          const p1x = ax + dx * t1, p1z = az + dz * t1;
+          const mx = (p0x + p1x) / 2, mz = (p0z + p1z) / 2;
+          if (
+            inAnyHole(p0x, p0z) || inAnyHole(p1x, p1z) || inAnyHole(mx, mz) ||
+            inAnyHole(p0x + nx, p0z + nz) || inAnyHole(p0x - nx, p0z - nz) ||
+            inAnyHole(p1x + nx, p1z + nz) || inAnyHole(p1x - nx, p1z - nz)
+          ) continue;
+          const base = pos.length / 3;
+          pos.push(p0x + nx, 0.018, p0z + nz, p0x - nx, 0.018, p0z - nz, p1x - nx, 0.018, p1z - nz, p1x + nx, 0.018, p1z + nz);
+          idx.push(base, base + 2, base + 1, base, base + 3, base + 2);
+        }
+      }
+    }
+    if (pos.length) {
+      const pg = new THREE.BufferGeometry();
+      pg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      pg.setIndex(idx);
+      pg.computeVertexNormals();
+      const pm = new THREE.Mesh(pg, pathMat);
+      pm.receiveShadow = true;
+      scene.add(pm);
+    }
+  }
+
   // ------------------------------------------------------------------ 7. Surface NavGrid + Zones (0..7) + Surface Doors
-  const passageRuns = insideRuns(passages, insideBuilding);
   const carveNav = (b) => {
     const carveSeg = (ax, az, bx, bz, hw) => {
       const ix0 = Math.max(0, nav.cx(Math.min(ax, bx) - hw)), ix1 = Math.min(nav.nx - 1, nav.cx(Math.max(ax, bx) + hw));
@@ -592,7 +820,6 @@ export async function buildCitadelleWorld(scene, renderer) {
     for (const r of passageRuns) {
       for (let k = 0; k + 1 < r.pts.length; k++) carveSeg(r.pts[k][0], r.pts[k][1], r.pts[k + 1][0], r.pts[k + 1][1], Math.max(r.hw, 2.2));
     }
-    for (const [p0, p1] of roadPassages) carveSeg(p0[0], p0[1], p1[0], p1[1], 2.2);
   };
 
   collision.build();
@@ -700,13 +927,14 @@ export async function buildCitadelleWorld(scene, renderer) {
     return zoneOfSurface(x, z);
   };
 
-  // Detect zone boundaries and build surface gates
+  // Detect zone boundaries and build surface gates (with recursive fitInto + diagonal pinhole sealing)
   const doorPts = [];
   const gateBatch = createGateBatch(scene);
   {
     const NO_EDGE = -2;
     const groups = new Map();
-    const ext = NAV_CELL / 2;
+    const halfCell = NAV_CELL / 2;
+    const ext = NAV_CELL + 0.35;
     const addRun = (a, b, r) => {
       if (a < 0 || b < 0 || a === b) return;
       const lo = Math.min(a, b), hi = Math.max(a, b), k = lo * 128 + hi;
@@ -714,34 +942,88 @@ export async function buildCitadelleWorld(scene, renderer) {
       groups.get(k).runs.push(r);
     };
     for (let ix = 0; ix < nav.nx; ix++) {
-      const ex = nav.worldX(ix) + ext;
+      const ex = nav.worldX(ix) + halfCell;
       let start = -1, pa = NO_EDGE, pb = NO_EDGE;
       for (let iz = 0; iz <= nav.nz; iz++) {
         let a = NO_EDGE, b = NO_EDGE;
         if (iz < nav.nz) {
           const i = nav.idx(ix, iz);
-          if (reach[i] && reach[i + 1]) { a = zoneLabel[i]; b = zoneLabel[i + 1]; if (a === b) a = b = NO_EDGE; }
+          if (reach[i] && ix + 1 < nav.nx && reach[nav.idx(ix + 1, iz)]) {
+            a = zoneLabel[i]; b = zoneLabel[nav.idx(ix + 1, iz)];
+            if (a === b) a = b = NO_EDGE;
+          }
         }
         if (start >= 0 && (a !== pa || b !== pb)) { addRun(pa, pb, { x0: ex, z0: nav.worldZ(start) - ext, x1: ex, z1: nav.worldZ(iz - 1) + ext }); start = -1; }
         if (a !== NO_EDGE && start < 0) { start = iz; pa = a; pb = b; }
       }
     }
     for (let iz = 0; iz < nav.nz; iz++) {
-      const ez = nav.worldZ(iz) + ext;
+      const ez = nav.worldZ(iz) + halfCell;
       let start = -1, pa = NO_EDGE, pb = NO_EDGE;
       for (let ix = 0; ix <= nav.nx; ix++) {
         let a = NO_EDGE, b = NO_EDGE;
         if (ix < nav.nx) {
           const i = nav.idx(ix, iz);
-          if (reach[i] && reach[i + nav.nx]) { a = zoneLabel[i]; b = zoneLabel[i + nav.nx]; if (a === b) a = b = NO_EDGE; }
+          if (reach[i] && iz + 1 < nav.nz && reach[nav.idx(ix, iz + 1)]) {
+            a = zoneLabel[i]; b = zoneLabel[nav.idx(ix, iz + 1)];
+            if (a === b) a = b = NO_EDGE;
+          }
         }
         if (start >= 0 && (a !== pa || b !== pb)) { addRun(pa, pb, { x0: nav.worldX(start) - ext, z0: ez, x1: nav.worldX(ix - 1) + ext, z1: ez }); start = -1; }
         if (a !== NO_EDGE && start < 0) { start = ix; pa = a; pb = b; }
       }
     }
+    // Collect diagonal corner touches separately so they seal pinholes without polluting visual PCA fitInto
+    const diagPairs = new Map();
+    for (let iz = 0; iz < nav.nz - 1; iz++) {
+      for (let ix = 0; ix < nav.nx - 1; ix++) {
+        const i00 = nav.idx(ix, iz), i11 = nav.idx(ix + 1, iz + 1);
+        const i10 = nav.idx(ix + 1, iz), i01 = nav.idx(ix, iz + 1);
+        const checkPair = (ia, ib, dxSign) => {
+          const za = zoneLabel[ia], zb = zoneLabel[ib];
+          if (!reach[ia] || !reach[ib] || za < 0 || zb < 0 || za === zb) return;
+          const x = nav.worldX(ix) + halfCell, z = nav.worldZ(iz) + halfCell;
+          const lo = Math.min(za, zb), hi = Math.max(za, zb), k = lo * 128 + hi;
+          if (!diagPairs.has(k)) diagPairs.set(k, []);
+          diagPairs.get(k).push({ x, z, x0: x - ext * 0.6, z0: z + dxSign * ext * 0.6, x1: x + ext * 0.6, z1: z - dxSign * ext * 0.6 });
+        };
+        checkPair(i00, i11, 1);
+        checkPair(i10, i01, -1);
+      }
+    }
 
+    const fitInto = (out) => {
+      const fit = (cl, depth) => {
+        const P = cl.flatMap((r) => [[r.x0, r.z0], [r.x1, r.z1]]);
+        let mx = 0, mz = 0;
+        for (const [x, z] of P) { mx += x; mz += z; }
+        mx /= P.length; mz /= P.length;
+        let sxx = 0, sxz = 0, szz = 0;
+        for (const [x, z] of P) { const dx = x - mx, dz = z - mz; sxx += dx * dx; sxz += dx * dz; szz += dz * dz; }
+        const ang = 0.5 * Math.atan2(2 * sxz, sxx - szz), ux = Math.cos(ang), uz = Math.sin(ang);
+        let s0 = Infinity, s1 = -Infinity, dev = 0;
+        for (const [x, z] of P) {
+          const s = (x - mx) * ux + (z - mz) * uz;
+          s0 = Math.min(s0, s); s1 = Math.max(s1, s);
+          dev = Math.max(dev, Math.abs(-(x - mx) * uz + (z - mz) * ux));
+        }
+        if (cl.length === 1 || dev <= 1.15) {
+          const e = cl.length === 1 ? 0.35 : 0.65;
+          out.push({ x0: mx + ux * (s0 - e), z0: mz + uz * (s0 - e), x1: mx + ux * (s1 + e), z1: mz + uz * (s1 + e) });
+          return;
+        }
+        if (depth >= 6) { out.push(...cl); return; }
+        const key = (r) => ((r.x0 + r.x1) / 2 - mx) * ux + ((r.z0 + r.z1) / 2 - mz) * uz;
+        const sorted = cl.slice().sort((p, q) => key(p) - key(q));
+        const half = Math.ceil(sorted.length / 2);
+        fit(sorted.slice(0, half), depth + 1);
+        fit(sorted.slice(half), depth + 1);
+      };
+      return fit;
+    };
     const straightPieces = (runs) => {
       const left = runs.slice(), out = [];
+      const fit = fitInto(out);
       const near = (c, r) => Math.min(Math.hypot(c.x0 - r.x0, c.z0 - r.z0), Math.hypot(c.x0 - r.x1, c.z0 - r.z1), Math.hypot(c.x1 - r.x0, c.z1 - r.z0), Math.hypot(c.x1 - r.x1, c.z1 - r.z1)) < 2.2;
       while (left.length) {
         const cl = [left.pop()];
@@ -749,19 +1031,32 @@ export async function buildCitadelleWorld(scene, renderer) {
           grown = false;
           for (let i = left.length - 1; i >= 0; i--) if (cl.some((c) => near(c, left[i]))) { cl.push(left[i]); left.splice(i, 1); grown = true; }
         }
-        const P = cl.flatMap((r) => [[r.x0, r.z0], [r.x1, r.z1]]);
-        let mx = 0, mz = 0; for (const [x, z] of P) { mx += x; mz += z; } mx /= P.length; mz /= P.length;
-        let sxx = 0, sxz = 0, szz = 0;
-        for (const [x, z] of P) { const dx = x - mx, dz = z - mz; sxx += dx * dx; sxz += dx * dz; szz += dz * dz; }
-        const ang = 0.5 * Math.atan2(2 * sxz, sxx - szz), ux = Math.cos(ang), uz = Math.sin(ang);
-        let s0 = Infinity, s1 = -Infinity;
-        for (const [x, z] of P) { const s = (x - mx) * ux + (z - mz) * uz; s0 = Math.min(s0, s); s1 = Math.max(s1, s); }
-        out.push({ x0: mx + ux * (s0 - 0.35), z0: mz + uz * (s0 - 0.35), x1: mx + ux * (s1 + 0.35), z1: mz + uz * (s1 + 0.35) });
+        fit(cl, 0);
       }
       return out;
     };
 
-    const links = [...groups.values()];
+    // Split startZone boundary breaches > 12 m apart into individual gates (matching realworld.js)
+    const links = [];
+    for (const g of groups.values()) {
+      if (g.a !== startZone && g.b !== startZone) { links.push(g); continue; }
+      const left = g.runs.slice();
+      while (left.length) {
+        const cluster = [left.pop()];
+        for (let grown = true; grown;) {
+          grown = false;
+          for (let i = left.length - 1; i >= 0; i--) {
+            const r = left[i];
+            if (cluster.some((c) => Math.min(
+              Math.hypot(c.x0 - r.x0, c.z0 - r.z0), Math.hypot(c.x0 - r.x1, c.z0 - r.z1),
+              Math.hypot(c.x1 - r.x0, c.z1 - r.z0), Math.hypot(c.x1 - r.x1, c.z1 - r.z1)) < 12)) {
+              cluster.push(r); left.splice(i, 1); grown = true;
+            }
+          }
+        }
+        links.push({ a: g.a, b: g.b, runs: cluster });
+      }
+    }
     const SW = 512, SH_ = 192, sCols = 2, sRows = Math.max(1, Math.ceil(links.length / sCols));
     const signCv = document.createElement('canvas'); signCv.width = SW * sCols; signCv.height = SH_ * sRows;
     const signTex = new THREE.CanvasTexture(signCv); signTex.colorSpace = THREE.SRGBColorSpace;
@@ -802,9 +1097,10 @@ export async function buildCitadelleWorld(scene, renderer) {
       for (const r of straightPieces(g.runs)) {
         const len = Math.hypot(r.x1 - r.x0, r.z1 - r.z0);
         if (len < 0.3) continue;
-        segs.push(collision.addSegment(r.x0, r.z0, r.x1, r.z1, 3.4, -0.25, 'wall'));
-        for (let s = 0; s <= len; s += 3) {
-          const px = r.x0 + ((r.x1 - r.x0) * s) / len, pz = r.z0 + ((r.z1 - r.z0) * s) / len;
+        const ux = (r.x1 - r.x0) / len, uz = (r.z1 - r.z0) / len;
+        segs.push(collision.addSegment(r.x0 - ux * 0.45, r.z0 - uz * 0.45, r.x1 + ux * 0.45, r.z1 + uz * 0.45, 3.6, -0.25, 'wall'));
+        for (let s = 0; s <= len; s += 2.5) {
+          const px = r.x0 + ux * s, pz = r.z0 + uz * s;
           hit.push({ x: px, z: pz });
           doorPts.push({ x: px, z: pz });
         }
@@ -812,7 +1108,6 @@ export async function buildCitadelleWorld(scene, renderer) {
         const ang = Math.atan2(r.z1 - r.z0, r.x1 - r.x0);
         gateMesh.position.set((r.x0 + r.x1) / 2, 0, (r.z0 + r.z1) / 2);
         gateMesh.rotation.y = -ang;
-        // Glowing neon security strip along top rail of locked gate (removed automatically when gate opens)
         const neonBar = new THREE.Mesh(new THREE.BoxGeometry(Math.max(0.4, len - 0.3), 0.06, 0.1), mats.neonAmber);
         neonBar.position.set(0, 2.95, 0);
         gateMesh.add(neonBar);
@@ -824,6 +1119,16 @@ export async function buildCitadelleWorld(scene, renderer) {
             sg.rotation.y = side > 0 ? 0 : Math.PI;
             gateMesh.add(sg);
           }
+        }
+      }
+      // Seal any uncovered diagonal corner pinhole for this cluster via collision-only segments
+      const pairKey = Math.min(g.a, g.b) * 128 + Math.max(g.a, g.b);
+      for (const dp of diagPairs.get(pairKey) || []) {
+        if (
+          segs.some((s) => distToSeg(dp.x, dp.z, s.ax, s.az, s.bx, s.bz) < 5.0) &&
+          !segs.some((s) => distToSeg(dp.x, dp.z, s.ax, s.az, s.bx, s.bz) < nav.margin + 0.35)
+        ) {
+          segs.push(collision.addSegment(dp.x0, dp.z0, dp.x1, dp.z1, 3.6, -0.25, 'wall'));
         }
       }
       if (segs.length) {
@@ -1047,6 +1352,27 @@ export async function buildCitadelleWorld(scene, renderer) {
   }
   setActiveBox(0);
 
+  // Build Vauban cannons, watchboxes, fountains, flagpoles, command shelters, planters, benches & supply clusters across all zones
+  const zoneAreaPre = new Array(NZONES).fill(0);
+  for (let i = 0; i < zoneLabel.length; i++) if (reach[i] && zoneLabel[i] >= 0) zoneAreaPre[zoneLabel[i]] += NAV_CELL * NAV_CELL;
+  buildCitadelleDecorations({
+    scene,
+    mats,
+    seeds,
+    surfaceCount: SURFACE_COUNT,
+    collision,
+    lightSources,
+    inCitadel,
+    insideBuilding,
+    inHole: (x, z) => levels.inHole(x, z),
+    nearDoorDist: nearestDoorDist,
+    snapFree,
+    nav,
+    zoneOfSurface,
+    zoneArea: zoneAreaPre,
+    rnd,
+  });
+
   // ------------------------------------------------------------------ 9. Finalize Interiors, KeyBuildings, Levels & Nav
   interiors.finish(scene, collision, lightSources);
   keyBuildings.build();
@@ -1076,7 +1402,7 @@ export async function buildCitadelleWorld(scene, renderer) {
         const i = nav.idx(ix, iz);
         if (nav.blocked[i]) continue;
         const px = nav.worldX(ix), pz = nav.worldZ(iz);
-        if (distToSeg(px, pz, s.ax, s.az, s.bx, s.bz) < nav.margin + 0.35) { nav.blocked[i] = 1; d.cells.push(i); }
+        if (distToSeg(px, pz, s.ax, s.az, s.bx, s.bz) < nav.margin + 0.48) { nav.blocked[i] = 1; d.cells.push(i); }
       }
     }
   }
@@ -1091,7 +1417,7 @@ export async function buildCitadelleWorld(scene, renderer) {
       for (let iz = iz0; iz <= iz1; iz++) for (let ix = ix0; ix <= ix1; ix++) {
         const i = nav.idx(ix, iz);
         if (nav.blocked[i]) continue;
-        if (distToSeg(nav.worldX(ix), nav.worldZ(iz), s.ax, s.az, s.bx, s.bz) < nav.margin + 0.35) { nav.blocked[i] = 1; d.cells.push(i); }
+        if (distToSeg(nav.worldX(ix), nav.worldZ(iz), s.ax, s.az, s.bx, s.bz) < nav.margin + 0.48) { nav.blocked[i] = 1; d.cells.push(i); }
       }
     }
   }
