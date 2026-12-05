@@ -2,6 +2,13 @@
 
 Chaque changement est poussé sur `main` (déploiement Render) avec un nouveau numéro de version et sa description ici.
 
+## v0.116.1 (2026-12-05)
+- Suppression de `CLAUDE.md` et centralisation des règles, budgets et directives de rendu dans `AGENTS.md`.
+- Attribution d'un modèle optimal par agent selon la tâche : `claude-haiku-4-5` (`flash_lite`/`flash`) pour `explorer` et `map-qa-tester`, `claude-sonnet-5-5` (`flash`) pour `gameplay-coder`, `gui-test-debugger` et `playtest-bug-hunter`, et `claude-opus-5-5` (`pro`) pour `game-designer` et `map-builder`.
+- Mise à jour de tous les agents (`.claude/agents/*.md`) et de `tools/perf-probe.js` pour pointer vers `AGENTS.md`.
+- Vérifié : `rg` (aucune référence restante à `CLAUDE.md`), `npx vite build`, et publication via `tools/ship.mjs`.
+- Non vérifié : exécution d'une partie complète ou invocation directe de chaque sous-agent dans un IDE externe.
+
 ## v0.116.0 (2026-12-05)
 - Ajout des agents spécialisés `map-builder` et `map-qa-tester`, de la compétence `map-audit` et du script `npm run audit` (`tools/map-audit.mjs`) qui contrôle automatiquement les fuites de zones portes fermées, les contournements de portes payantes, les bâtiments creux sans intérieur, la continuité des escaliers et les budgets GPU/CPU.
 - Citadelle — zéro ouverture creuse ni contournement : encadrement en pierre de toutes les brèches de remparts/murs, synthétisation de passages voûtés fermés sous les porteries, chaînage des chemins/tunnels et verrouillage de `chooseDoor` sur les bâtiments traversés par un tunnel (corrige la fuite `Caserne Ouest` et débloque les 8 zones de surface + 2 sous-sols).

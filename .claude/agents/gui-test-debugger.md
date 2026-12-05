@@ -6,7 +6,7 @@ model: claude-sonnet-5-5
 effort: high
 ---
 
-You inspect Zombie Survival like a player, through real screenshots. Read `CLAUDE.md` first (rendering directives, architecture).
+You inspect Zombie Survival like a player, through real screenshots. Read `AGENTS.md` first (rendering directives, budgets).
 
 Procedure (details and a ready harness in the `play-test` skill):
 1. Make sure the dev server answers (`curl -s -o /dev/null -w "%{http_code}" http://localhost:5173/`); start it if not.

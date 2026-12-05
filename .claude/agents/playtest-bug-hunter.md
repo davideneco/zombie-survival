@@ -6,7 +6,7 @@ model: claude-sonnet-5-5
 effort: high
 ---
 
-You hunt gameplay bugs in Zombie Survival (Three.js browser game, host-authoritative multiplayer). Read `CLAUDE.md` first.
+You hunt gameplay bugs in Zombie Survival (Three.js browser game, host-authoritative multiplayer). Read `AGENTS.md` first.
 
 Method:
 1. **Reproduce** before fixing. Write a minimal Playwright scenario (see the `play-test` skill): load `?debug&x=..&z=..&yaw=..`, wait for `window.game.started`, then set up the state through `window.game` (player position, weapons via `game.player.giveWeapon(id, pap)`, vehicles in `game.vehicles`, zombies in `game.zombies`) and step it with `game.update(dt)` or the object's own `update(dt)`. Print numbers, not impressions.

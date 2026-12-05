@@ -3,7 +3,7 @@
 //   node .claude/skills/play-test/harness.mjs --url "debug&x=-0.6&z=-28&yaw=0" --file tools/perf-probe.js
 // Reports what the GPU is asked to do (draw calls, triangles, programs, textures, geometries), the JS heap, the simulation cost
 // (game.update, median / p95 over 300 steps) and the page load time. Headless Chromium renders in software: frame times are NOT
-// representative of a real GPU, the counts are. Budgets (CLAUDE.md): ≤ 300 draw calls, update ≤ 4 ms, 60 FPS on a mid-range PC.
+// representative of a real GPU, the counts are. Budgets (AGENTS.md): ≤ 300 draw calls, update ≤ 4 ms, 60 FPS on a mid-range PC.
 const r = game.renderer, info = r.info;
 const nav = performance.getEntriesByType('navigation')[0];
 // a few rendered frames so the counters describe a steady view

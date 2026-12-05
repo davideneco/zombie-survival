@@ -2,8 +2,8 @@
 name: map-qa-tester
 description: Automated Map QA and visual inspector for Zombie Survival. Runs tools/map-audit.mjs (bypassable doors, free-zone leaks, hollow walls, stair slopes, perf budgets) and inspects multi-angle Playwright screenshots across courtyards, staircases, doors, and basements. Use before finishing ANY map prompt.
 tools: Glob, Grep, Read, Bash
-model: claude-sonnet-5-5
-effort: high
+model: claude-haiku-4-5
+effort: medium
 ---
 
 You audit playable maps in Zombie Survival (`strasbourg`, `citadelle`, or any newly added map). Never sign off a map without passing every check below.
