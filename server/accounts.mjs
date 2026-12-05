@@ -1,8 +1,10 @@
 // Hybrid server-side account API (/api/account/*) with Neon Serverless PostgreSQL + JSON local fallback.
 // Works in dev/preview (vite.config.js middleware) and production (server/prod.mjs on Render).
-// - When DATABASE_URL (or NEON_DATABASE_URL) is set: persists accounts in Neon PostgreSQL (`zombie_accounts` table).
+// - When DATABASE_URL (or NEON_DATABASE_URL) is set: persists full accounts (stats, per-map stats,
+//   history, customization, settings, keybinds, trophies) in Neon PostgreSQL (`zombie_accounts`).
+//   AUTH_SECRET is deterministically derived from DATABASE_URL if not explicitly set, so sessions
+//   survive 100% of Render restarts without forcing a re-login.
 // - Otherwise: stores in DATA_DIR/accounts.json (defaults to .data/accounts.json).
-// Clients also mirror their profile in localStorage for offline/resilient recovery.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,8 +13,8 @@ import { neon } from '@neondatabase/serverless';
 const DATA_DIR = path.resolve(process.env.DATA_DIR || '.data');
 const DB_FILE = path.join(DATA_DIR, 'accounts.json');
 const SECRET_FILE = path.join(DATA_DIR, 'auth.secret');
-const MAX_BODY = 32 * 1024;
-const TOKEN_TTL_MS = 30 * 24 * 3600 * 1000; // 30 days
+const MAX_BODY = 64 * 1024;
+const TOKEN_TTL_MS = 60 * 24 * 3600 * 1000; // 60 days
 
 const NEON_URL = (process.env.DATABASE_URL || process.env.NEON_DATABASE_URL || '').trim();
 let sql = null;
@@ -29,7 +31,7 @@ if (NEON_URL) {
     neonFailed = true;
   }
 } else {
-  console.log('[accounts] Storage configured: local JSON (.data/accounts.json) — set DATABASE_URL for Neon PostgreSQL');
+  console.log('[accounts] Storage configured: local JSON (.data/accounts.json) — set DATABASE_URL for permanent Neon PostgreSQL storage');
 }
 
 function useNeon() {
@@ -53,9 +55,15 @@ async function ensureNeonSchema() {
           char_pref INTEGER NOT NULL DEFAULT 0,
           stats JSONB NOT NULL DEFAULT '{}'::jsonb,
           history JSONB NOT NULL DEFAULT '[]'::jsonb,
+          profile JSONB NOT NULL DEFAULT '{}'::jsonb,
           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
+      `;
+      // Seamless migration if table was created by an earlier release without `profile`
+      await sql`
+        ALTER TABLE zombie_accounts
+        ADD COLUMN IF NOT EXISTS profile JSONB NOT NULL DEFAULT '{}'::jsonb
       `;
       await sql`
         CREATE INDEX IF NOT EXISTS idx_zombie_accounts_xp
@@ -77,7 +85,13 @@ function ensureDir() {
 }
 
 function loadSecret() {
-  if (process.env.AUTH_SECRET) return process.env.AUTH_SECRET;
+  if (process.env.AUTH_SECRET && process.env.AUTH_SECRET.trim().length >= 16) {
+    return process.env.AUTH_SECRET.trim();
+  }
+  // Stable deterministic secret when Neon DATABASE_URL is configured: sessions never expire on Render restart!
+  if (NEON_URL) {
+    return crypto.createHmac('sha256', 'zombie-survival-session-key-v1').update(NEON_URL).digest('hex');
+  }
   ensureDir();
   try {
     if (fs.existsSync(SECRET_FILE)) {
@@ -156,10 +170,62 @@ function sanitizeStats(raw) {
   return s;
 }
 
+function defaultMapStats() {
+  return {
+    strasbourg: { bestRound: 0, kills: 0, games: 0, victories: 0 },
+    citadelle: { bestRound: 0, kills: 0, games: 0, victories: 0 },
+  };
+}
+
+function sanitizeMapStats(raw) {
+  const out = defaultMapStats();
+  if (!raw || typeof raw !== 'object') return out;
+  for (const k of ['strasbourg', 'citadelle']) {
+    const m = raw[k];
+    if (!m || typeof m !== 'object') continue;
+    out[k] = {
+      bestRound: clampInt(m.bestRound, 0, 999),
+      kills: clampInt(m.kills, 0, 1e7),
+      games: clampInt(m.games, 0, 1e6),
+      victories: clampInt(m.victories, 0, 1e6),
+    };
+    out[k].victories = Math.min(out[k].victories, out[k].games);
+  }
+  return out;
+}
+
+const ALLOWED_EMBLEMS = new Set(['auto', '🪖', '🎖', '⚔', '🛡', '🔥', '💀', '👑', '🏰', '⛪', '☢', '⚡', '🦅']);
+
+function sanitizePlainObj(raw, maxKeys = 40) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out = {};
+  let n = 0;
+  for (const [k, v] of Object.entries(raw)) {
+    if (n++ >= maxKeys) break;
+    const key = String(k).slice(0, 32);
+    if (typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) out[key] = v;
+    else if (typeof v === 'string') out[key] = v.slice(0, 48);
+  }
+  return out;
+}
+
+function sanitizeExtraProfile(raw) {
+  const p = raw && typeof raw === 'object' ? raw : {};
+  const bio = String(p.bio || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 80);
+  const emblem = ALLOWED_EMBLEMS.has(p.emblem) ? p.emblem : 'auto';
+  const favMap = p.favMap === 'citadelle' ? 'citadelle' : 'strasbourg';
+  const trophies = clampInt(p.trophies, 0, 1e5);
+  const mapStats = sanitizeMapStats(p.mapStats);
+  const settings = sanitizePlainObj(p.settings, 40);
+  const keybinds = sanitizePlainObj(p.keybinds, 40);
+  const prefsUpdatedAt = clampInt(p.prefsUpdatedAt, 0, 9e15);
+  return { bio, emblem, favMap, trophies, mapStats, settings, keybinds, prefsUpdatedAt };
+}
+
 function sanitizeHistory(raw) {
   if (!Array.isArray(raw)) return [];
   const out = [];
-  for (const m of raw.slice(0, 12)) {
+  for (const m of raw.slice(0, 16)) {
     if (!m || typeof m !== 'object') continue;
     out.push({
       id: String(m.id || '').slice(0, 32),
@@ -175,7 +241,7 @@ function sanitizeHistory(raw) {
       duration: clampInt(m.duration, 0, 86400),
     });
   }
-  return out.slice(0, 8);
+  return out.slice(0, 12);
 }
 
 // Monotonic merge so hybrid offline/local progress is never lost on sync or server restart
@@ -203,16 +269,43 @@ function mergeProfile(base, incoming) {
   }
   const history = [...histMap.values()]
     .sort((x, y) => String(y.date).localeCompare(String(x.date)))
-    .slice(0, 8);
+    .slice(0, 12);
+
+  const pa = sanitizeExtraProfile(base?.profile);
+  const pb = sanitizeExtraProfile(incoming?.profile);
+  const mapStats = defaultMapStats();
+  for (const k of ['strasbourg', 'citadelle']) {
+    mapStats[k] = {
+      bestRound: Math.max(pa.mapStats[k].bestRound, pb.mapStats[k].bestRound),
+      kills: Math.max(pa.mapStats[k].kills, pb.mapStats[k].kills),
+      games: Math.max(pa.mapStats[k].games, pb.mapStats[k].games),
+      victories: Math.max(pa.mapStats[k].victories, pb.mapStats[k].victories),
+    };
+    mapStats[k].victories = Math.min(mapStats[k].victories, mapStats[k].games);
+  }
+
+  // Keep the newer customization/settings payload by timestamp
+  const useIncomingPrefs = pb.prefsUpdatedAt >= pa.prefsUpdatedAt && (incoming?.profile != null);
+  const profile = {
+    bio: useIncomingPrefs ? pb.bio : (pa.bio || pb.bio),
+    emblem: useIncomingPrefs ? pb.emblem : (pa.emblem !== 'auto' ? pa.emblem : pb.emblem),
+    favMap: useIncomingPrefs ? pb.favMap : pa.favMap,
+    trophies: Math.max(pa.trophies, pb.trophies),
+    mapStats,
+    settings: useIncomingPrefs ? (pb.settings || pa.settings) : (pa.settings || pb.settings),
+    keybinds: useIncomingPrefs ? (pb.keybinds || pa.keybinds) : (pa.keybinds || pb.keybinds),
+    prefsUpdatedAt: Math.max(pa.prefsUpdatedAt, pb.prefsUpdatedAt),
+  };
 
   const charPref = incoming?.charPref != null ? clampInt(incoming.charPref, 0, 16) : clampInt(base?.charPref, 0, 16);
-  return { stats, history, charPref };
+  return { stats, history, charPref, profile };
 }
 
 function rowToUser(row) {
   if (!row) return null;
   const stats = typeof row.stats === 'string' ? JSON.parse(row.stats) : row.stats;
   const history = typeof row.history === 'string' ? JSON.parse(row.history) : row.history;
+  const profile = typeof row.profile === 'string' ? JSON.parse(row.profile) : row.profile;
   return {
     username: row.username,
     salt: row.salt,
@@ -220,6 +313,7 @@ function rowToUser(row) {
     charPref: clampInt(row.char_pref, 0, 16),
     stats: sanitizeStats(stats),
     history: sanitizeHistory(history),
+    profile: sanitizeExtraProfile(profile),
     createdAt: row.created_at ? new Date(row.created_at).toISOString() : new Date().toISOString(),
     updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : new Date().toISOString(),
   };
@@ -229,7 +323,7 @@ async function getUser(key) {
   if (await ensureNeonSchema()) {
     try {
       const rows = await sql`
-        SELECT username, salt, hash, char_pref, stats, history, created_at, updated_at
+        SELECT username, salt, hash, char_pref, stats, history, profile, created_at, updated_at
         FROM zombie_accounts
         WHERE key = ${key}
         LIMIT 1
@@ -239,24 +333,29 @@ async function getUser(key) {
       console.warn('[accounts] Neon read error:', err.message);
     }
   }
-  return store.users[key] || null;
+  const u = store.users[key];
+  if (!u) return null;
+  return { ...u, profile: sanitizeExtraProfile(u.profile) };
 }
 
 async function putUser(key, user) {
+  const cleanProfile = sanitizeExtraProfile(user.profile);
+  const cleanUser = { ...user, profile: cleanProfile };
   if (await ensureNeonSchema()) {
     try {
       await sql`
-        INSERT INTO zombie_accounts (key, username, salt, hash, char_pref, stats, history, created_at, updated_at)
+        INSERT INTO zombie_accounts (key, username, salt, hash, char_pref, stats, history, profile, created_at, updated_at)
         VALUES (
           ${key},
-          ${user.username},
-          ${user.salt},
-          ${user.hash},
-          ${clampInt(user.charPref, 0, 16)},
-          ${JSON.stringify(sanitizeStats(user.stats))}::jsonb,
-          ${JSON.stringify(sanitizeHistory(user.history))}::jsonb,
-          ${user.createdAt}::timestamptz,
-          ${user.updatedAt}::timestamptz
+          ${cleanUser.username},
+          ${cleanUser.salt},
+          ${cleanUser.hash},
+          ${clampInt(cleanUser.charPref, 0, 16)},
+          ${JSON.stringify(sanitizeStats(cleanUser.stats))}::jsonb,
+          ${JSON.stringify(sanitizeHistory(cleanUser.history))}::jsonb,
+          ${JSON.stringify(cleanProfile)}::jsonb,
+          ${cleanUser.createdAt}::timestamptz,
+          ${cleanUser.updatedAt}::timestamptz
         )
         ON CONFLICT (key) DO UPDATE SET
           username = EXCLUDED.username,
@@ -265,6 +364,7 @@ async function putUser(key, user) {
           char_pref = EXCLUDED.char_pref,
           stats = EXCLUDED.stats,
           history = EXCLUDED.history,
+          profile = EXCLUDED.profile,
           updated_at = EXCLUDED.updated_at
       `;
       return;
@@ -272,7 +372,7 @@ async function putUser(key, user) {
       console.warn('[accounts] Neon write error, mirroring locally:', err.message);
     }
   }
-  store.users[key] = user;
+  store.users[key] = cleanUser;
   saveJsonStore();
 }
 
@@ -281,15 +381,18 @@ async function getLeaderboard(limit = 15) {
   if (await ensureNeonSchema()) {
     try {
       const rows = await sql`
-        SELECT username, stats
+        SELECT username, stats, profile
         FROM zombie_accounts
         ORDER BY COALESCE((stats->>'xp')::bigint, 0) DESC, COALESCE((stats->>'bestRound')::int, 0) DESC
         LIMIT ${cap}
       `;
       return rows.map((r) => {
         const s = sanitizeStats(typeof r.stats === 'string' ? JSON.parse(r.stats) : r.stats);
+        const p = sanitizeExtraProfile(typeof r.profile === 'string' ? JSON.parse(r.profile) : r.profile);
         return {
           username: r.username,
+          emblem: p.emblem,
+          bio: p.bio,
           xp: s.xp,
           kills: s.kills,
           headshots: s.headshots,
@@ -306,8 +409,11 @@ async function getLeaderboard(limit = 15) {
   return Object.values(store.users)
     .map((u) => {
       const s = sanitizeStats(u.stats);
+      const p = sanitizeExtraProfile(u.profile);
       return {
         username: u.username,
+        emblem: p.emblem,
+        bio: p.bio,
         xp: s.xp,
         kills: s.kills,
         headshots: s.headshots,
@@ -364,6 +470,7 @@ function publicUser(u) {
     charPref: u.charPref || 0,
     stats: u.stats,
     history: u.history || [],
+    profile: sanitizeExtraProfile(u.profile),
   };
 }
 
@@ -411,7 +518,13 @@ export function handleAccountRequest(req, res) {
     try {
       if (route === 'health' && req.method === 'GET') {
         await ensureNeonSchema();
-        return sendJson(res, 200, { ok: true, storage: activeStorage() });
+        const st = activeStorage();
+        return sendJson(res, 200, {
+          ok: true,
+          storage: st,
+          persistent: st === 'neon',
+          sessionStable: Boolean(process.env.AUTH_SECRET || NEON_URL),
+        });
       }
 
       if (route === 'leaderboard' && req.method === 'GET') {
@@ -429,7 +542,7 @@ export function handleAccountRequest(req, res) {
         if (await getUser(key)) return sendJson(res, 409, { error: 'Ce pseudo est déjà utilisé.' });
 
         const { salt, hash } = hashPassword(password);
-        const merged = mergeProfile({ stats: defaultStats(), history: [], charPref: 0 }, body.profile || {});
+        const merged = mergeProfile({ stats: defaultStats(), history: [], charPref: 0, profile: {} }, body.profile || {});
         const now = new Date().toISOString();
         const user = {
           username,
@@ -451,10 +564,10 @@ export function handleAccountRequest(req, res) {
         const key = userKey(username);
         let user = await getUser(key);
         if (!user) {
-          // Hybrid recovery: if client explicitly indicates it holds a local mirror for this account
+          // Hybrid recovery: if client holds a local mirror for this account (e.g. after ephemeral Render restart)
           if (body.restoreIfMissing && body.profile) {
             const { salt, hash } = hashPassword(password);
-            const merged = mergeProfile({ stats: defaultStats(), history: [], charPref: 0 }, body.profile);
+            const merged = mergeProfile({ stats: defaultStats(), history: [], charPref: 0, profile: {} }, body.profile);
             const now = new Date().toISOString();
             user = { username, salt, hash, createdAt: now, updatedAt: now, ...merged };
             await putUser(key, user);
@@ -471,6 +584,7 @@ export function handleAccountRequest(req, res) {
           user.stats = merged.stats;
           user.history = merged.history;
           user.charPref = merged.charPref;
+          user.profile = merged.profile;
           user.updatedAt = new Date().toISOString();
           await putUser(key, user);
         }
@@ -493,9 +607,31 @@ export function handleAccountRequest(req, res) {
         user.stats = merged.stats;
         user.history = merged.history;
         user.charPref = merged.charPref;
+        user.profile = merged.profile;
         user.updatedAt = new Date().toISOString();
         await putUser(key, user);
         return sendJson(res, 200, { user: publicUser(user), storage: activeStorage() });
+      }
+
+      if (route === 'password' && req.method === 'POST') {
+        const key = verifyToken(getBearer(req));
+        const user = key ? await getUser(key) : null;
+        if (!user) return sendJson(res, 401, { error: 'Session expirée.' });
+        const body = await readJsonBody(req);
+        const current = String(body.currentPassword || '');
+        const nextPw = String(body.newPassword || '');
+        if (!verifyPassword(current, user.salt, user.hash)) {
+          return sendJson(res, 403, { error: 'Mot de passe actuel incorrect.' });
+        }
+        if (nextPw.length < 4 || nextPw.length > 64) {
+          return sendJson(res, 400, { error: 'Le nouveau mot de passe doit contenir au moins 4 caractères.' });
+        }
+        const { salt, hash } = hashPassword(nextPw);
+        user.salt = salt;
+        user.hash = hash;
+        user.updatedAt = new Date().toISOString();
+        await putUser(key, user);
+        return sendJson(res, 200, { ok: true, token: signToken(key), storage: activeStorage() });
       }
 
       return sendJson(res, 404, { error: 'Endpoint inconnu.' });

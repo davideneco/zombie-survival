@@ -1,9 +1,12 @@
-// Système de compte hybride (serveur /api/account/* + miroir localStorage),
-// suivi de carrière et progression d'expérience / grades militaires.
+// Système de compte hybride (Neon PostgreSQL /api/account/* + double miroir localStorage),
+// suivi de carrière multi-cartes, personnalisation du profil, synchro des réglages/touches
+// et sauvegarde portable (.json + code ZS1:).
 import { CONFIG, CURRENT_MAP } from './config.js';
 import { CHARACTERS, charStatsOf, isCharUnlocked } from './characters.js';
 
 const STORAGE_KEY = 'zombie_account_v1';
+const BACKUP_KEY = 'zombie_account_backup_v2';
+const EMBLEMS = ['auto', '🪖', '🎖', '⚔', '🛡', '🔥', '💀', '👑', '🏰', '⛪', '☢', '⚡', '🦅'];
 const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function defaultStats() {
@@ -20,6 +23,26 @@ function defaultStats() {
   };
 }
 
+function defaultMapStats() {
+  return {
+    strasbourg: { bestRound: 0, kills: 0, games: 0, victories: 0 },
+    citadelle: { bestRound: 0, kills: 0, games: 0, victories: 0 },
+  };
+}
+
+function defaultProfile() {
+  return {
+    bio: '',
+    emblem: 'auto',
+    favMap: CURRENT_MAP === 'citadelle' ? 'citadelle' : 'strasbourg',
+    trophies: 0,
+    mapStats: defaultMapStats(),
+    settings: null,
+    keybinds: null,
+    prefsUpdatedAt: 0,
+  };
+}
+
 function cleanStats(raw) {
   const s = defaultStats();
   if (!raw || typeof raw !== 'object') return s;
@@ -27,6 +50,52 @@ function cleanStats(raw) {
   s.headshots = Math.min(s.headshots, s.kills);
   s.victories = Math.min(s.victories, s.games);
   return s;
+}
+
+function cleanMapStats(raw) {
+  const out = defaultMapStats();
+  if (!raw || typeof raw !== 'object') return out;
+  for (const k of ['strasbourg', 'citadelle']) {
+    const m = raw[k];
+    if (!m || typeof m !== 'object') continue;
+    out[k] = {
+      bestRound: Math.max(0, Math.floor(Number(m.bestRound) || 0)),
+      kills: Math.max(0, Math.floor(Number(m.kills) || 0)),
+      games: Math.max(0, Math.floor(Number(m.games) || 0)),
+      victories: Math.max(0, Math.floor(Number(m.victories) || 0)),
+    };
+    out[k].victories = Math.min(out[k].victories, out[k].games);
+  }
+  return out;
+}
+
+function cleanProfile(raw) {
+  const base = defaultProfile();
+  if (!raw || typeof raw !== 'object') return base;
+  return {
+    bio: String(raw.bio || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 80),
+    emblem: EMBLEMS.includes(raw.emblem) ? raw.emblem : 'auto',
+    favMap: raw.favMap === 'citadelle' ? 'citadelle' : 'strasbourg',
+    trophies: Math.max(0, Math.floor(Number(raw.trophies) || 0)),
+    mapStats: cleanMapStats(raw.mapStats),
+    settings: raw.settings && typeof raw.settings === 'object' ? { ...raw.settings } : null,
+    keybinds: raw.keybinds && typeof raw.keybinds === 'object' ? { ...raw.keybinds } : null,
+    prefsUpdatedAt: Math.max(0, Math.floor(Number(raw.prefsUpdatedAt) || 0)),
+  };
+}
+
+function readLocalJson(key) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function readLocalTrophies() {
+  const o = readLocalJson('zombie_trophy');
+  return Math.max(0, Math.floor(Number(o?.n) || 0));
 }
 
 export function xpNeededForLevel(lv) {
@@ -76,6 +145,16 @@ function fmtDuration(sec) {
   return `${s}s`;
 }
 
+function fmtTimeShort(iso) {
+  if (!iso) return '—';
+  try {
+    const d = new Date(iso);
+    return d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return '—';
+  }
+}
+
 function mergeLocalAndServer(local, remote) {
   const a = cleanStats(local?.stats);
   const b = cleanStats(remote?.stats);
@@ -100,10 +179,34 @@ function mergeLocalAndServer(local, remote) {
     if (!map.has(k)) map.set(k, m);
   }
   const history = [...map.values()]
-    .sort((x, y) => String(y.date).localeCompare(String(x.date)))
-    .slice(0, CONFIG.account.maxHistory);
+    .sort((x, y) => String(y.date || '').localeCompare(String(x.date || '')))
+    .slice(0, 12);
 
-  return { stats, history };
+  const pa = cleanProfile(local?.profile);
+  const pb = cleanProfile(remote?.profile);
+  const mapStats = defaultMapStats();
+  for (const k of ['strasbourg', 'citadelle']) {
+    mapStats[k] = {
+      bestRound: Math.max(pa.mapStats[k].bestRound, pb.mapStats[k].bestRound),
+      kills: Math.max(pa.mapStats[k].kills, pb.mapStats[k].kills),
+      games: Math.max(pa.mapStats[k].games, pb.mapStats[k].games),
+      victories: Math.max(pa.mapStats[k].victories, pb.mapStats[k].victories),
+    };
+    mapStats[k].victories = Math.min(mapStats[k].victories, mapStats[k].games);
+  }
+  const useRemotePrefs = pb.prefsUpdatedAt > pa.prefsUpdatedAt;
+  const profile = {
+    bio: useRemotePrefs ? pb.bio : (pa.bio || pb.bio),
+    emblem: useRemotePrefs ? pb.emblem : (pa.emblem !== 'auto' ? pa.emblem : pb.emblem),
+    favMap: useRemotePrefs ? pb.favMap : pa.favMap,
+    trophies: Math.max(pa.trophies, pb.trophies, readLocalTrophies()),
+    mapStats,
+    settings: useRemotePrefs ? (pb.settings || pa.settings) : (pa.settings || pb.settings),
+    keybinds: useRemotePrefs ? (pb.keybinds || pa.keybinds) : (pa.keybinds || pb.keybinds),
+    prefsUpdatedAt: Math.max(pa.prefsUpdatedAt, pb.prefsUpdatedAt),
+  };
+
+  return { stats, history, profile };
 }
 
 export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange }) {
@@ -114,12 +217,13 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
     token: null,
     stats: defaultStats(),
     history: [],
+    profile: defaultProfile(),
     syncStatus: 'local', // 'synced' | 'syncing' | 'local' | 'reauth'
     storage: 'local', // 'neon' | 'json' | 'local'
+    serverPersistent: null, // true (Neon) | false (ephemeral JSON) | null (unknown)
     lastSync: null,
   };
 
-  // Suivi de la partie en cours (pour bilan de fin de partie & éviter tout double comptage)
   let session = {
     active: false,
     finished: false,
@@ -135,48 +239,110 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
   let authMsg = null; // { kind: 'ok'|'err'|'info', text }
   let saveTimer = null;
   let syncTimer = null;
+  let dirtySync = false;
 
   const unlockedBetween = (prevLv, nextLv) => CHARACTERS.filter((ch, idx) => {
     const req = charStatsOf(idx).unlockLevel || 1;
     return req > prevLv && req <= nextLv;
   });
 
-  // ------------------------------------------------ Persistance locale
-  function loadLocal() {
-    try {
-      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-      if (raw && typeof raw === 'object') {
-        state.mode = raw.mode === 'account' && raw.username ? 'account' : 'guest';
-        state.username = raw.username || null;
-        state.token = raw.token || null;
-        state.stats = cleanStats(raw.stats);
-        state.history = Array.isArray(raw.history) ? raw.history.slice(0, A.maxHistory) : [];
-        state.lastSync = raw.lastSync || null;
-        state.syncStatus = state.mode === 'account' && state.token ? 'local' : 'local';
+  function snapshotPrefsIntoProfile(bumpTs = false) {
+    const curSettings = readLocalJson('zombie_settings');
+    const curKeys = readLocalJson('zombie_keybinds');
+    if (curSettings) state.profile.settings = curSettings;
+    if (curKeys) state.profile.keybinds = curKeys;
+    state.profile.trophies = Math.max(state.profile.trophies || 0, readLocalTrophies());
+    state.profile.favMap = CURRENT_MAP === 'citadelle' ? 'citadelle' : 'strasbourg';
+    if (bumpTs) state.profile.prefsUpdatedAt = Date.now();
+  }
+
+  function applySyncedPrefsToLocal(profile) {
+    if (!profile) return;
+    if (profile.trophies > readLocalTrophies()) {
+      try { localStorage.setItem('zombie_trophy', JSON.stringify({ n: profile.trophies })); } catch {}
+    }
+    if (profile.settings && typeof profile.settings === 'object') {
+      const localS = readLocalJson('zombie_settings');
+      if (!localS || (profile.prefsUpdatedAt && profile.prefsUpdatedAt > (state.profile.prefsUpdatedAt || 0))) {
+        try { localStorage.setItem('zombie_settings', JSON.stringify(profile.settings)); } catch {}
       }
-    } catch {}
+    }
+    if (profile.keybinds && typeof profile.keybinds === 'object') {
+      const localK = readLocalJson('zombie_keybinds');
+      if (!localK || (profile.prefsUpdatedAt && profile.prefsUpdatedAt > (state.profile.prefsUpdatedAt || 0))) {
+        try { localStorage.setItem('zombie_keybinds', JSON.stringify(profile.keybinds)); } catch {}
+      }
+    }
+  }
+
+  // ------------------------------------------------ Double persistance locale
+  function loadLocal() {
+    const raw = readLocalJson(STORAGE_KEY) || readLocalJson(BACKUP_KEY);
+    if (raw && typeof raw === 'object') {
+      state.mode = raw.mode === 'account' && raw.username ? 'account' : 'guest';
+      state.username = raw.username || null;
+      state.token = raw.token || null;
+      state.stats = cleanStats(raw.stats);
+      state.history = Array.isArray(raw.history) ? raw.history.slice(0, 12) : [];
+      state.profile = cleanProfile(raw.profile);
+      state.lastSync = raw.lastSync || null;
+      state.syncStatus = 'local';
+    }
+    snapshotPrefsIntoProfile(false);
+  }
+
+  function buildPayloadObject() {
+    snapshotPrefsIntoProfile(false);
+    return {
+      stats: state.stats,
+      history: state.history,
+      charPref: game.charPref || 0,
+      profile: state.profile,
+    };
   }
 
   function saveLocal() {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({
-        mode: state.mode,
-        username: state.username,
-        token: state.token,
-        stats: state.stats,
-        history: state.history,
-        charPref: game.charPref || 0,
-        lastSync: state.lastSync,
-      }));
-    } catch {}
+    const snap = JSON.stringify({
+      v: 2,
+      mode: state.mode,
+      username: state.username,
+      token: state.token,
+      stats: state.stats,
+      history: state.history,
+      profile: state.profile,
+      charPref: game.charPref || 0,
+      lastSync: state.lastSync,
+    });
+    try { localStorage.setItem(STORAGE_KEY, snap); } catch {}
+    try { localStorage.setItem(BACKUP_KEY, snap); } catch {}
   }
 
   function scheduleSave(withSync = false) {
+    dirtySync = true;
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(saveLocal, 400);
+    saveTimer = setTimeout(saveLocal, 350);
     if (withSync && state.mode === 'account' && state.token) {
       clearTimeout(syncTimer);
-      syncTimer = setTimeout(() => { account.syncNow(true); }, 2500);
+      syncTimer = setTimeout(() => { account.syncNow(true); }, 2000);
+    }
+  }
+
+  // Flush garanti lors de la fermeture/masquage d'onglet (keepalive survit à la fermeture)
+  function flushOnExit() {
+    saveLocal();
+    if (dirtySync && state.mode === 'account' && state.token && state.syncStatus !== 'reauth') {
+      dirtySync = false;
+      try {
+        fetch('/api/account/sync', {
+          method: 'POST',
+          keepalive: true,
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${state.token}`,
+          },
+          body: JSON.stringify(buildPayloadObject()),
+        }).catch(() => {});
+      } catch {}
     }
   }
 
@@ -191,7 +357,10 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
       body: body != null ? JSON.stringify(body) : undefined,
     });
     const data = await res.json().catch(() => ({}));
-    if (data?.storage) state.storage = data.storage;
+    if (data?.storage) {
+      state.storage = data.storage;
+      state.serverPersistent = data.storage === 'neon';
+    }
     return { ok: res.ok, status: res.status, data };
   }
 
@@ -199,15 +368,23 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
     if (token) state.token = token;
     state.mode = 'account';
     state.username = user.username;
+    const prevPrefsTs = state.profile.prefsUpdatedAt || 0;
     const merged = mergeLocalAndServer(state, user);
+    if (merged.profile.prefsUpdatedAt > prevPrefsTs) applySyncedPrefsToLocal(merged.profile);
     state.stats = merged.stats;
     state.history = merged.history;
+    state.profile = merged.profile;
     state.syncStatus = 'synced';
     state.lastSync = new Date().toISOString();
+    dirtySync = false;
     saveLocal();
-    onProfileChange?.({ username: state.username, charPref: user.charPref });
+    onProfileChange?.({ username: state.username, charPref: user.charPref, profile: state.profile });
     onLevelChange?.(levelInfo(state.stats.xp).level);
     renderAll();
+  }
+
+  function currentEmblem(info) {
+    return state.profile.emblem && state.profile.emblem !== 'auto' ? state.profile.emblem : info.rank.icon;
   }
 
   // ------------------------------------------------ Gain d'XP & niveaux
@@ -236,10 +413,11 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
           hud.toast(`🔧 Atelier [T] débloqué : ${shown}`, 3400);
         }
       }
-    } else if (label && game.started && !game.over) {
-      hud.toast(`+${add} XP · ${label}`, 2200);
+      scheduleSave(true);
+    } else {
+      if (label && game.started && !game.over) hud.toast(`+${add} XP · ${label}`, 2200);
+      scheduleSave(false);
     }
-    scheduleSave(false);
     renderTitleStrip();
   }
 
@@ -266,6 +444,11 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
       return null;
     },
 
+    onSettingsChanged() {
+      snapshotPrefsIntoProfile(true);
+      scheduleSave(true);
+    },
+
     beginSession() {
       const info = levelInfo(state.stats.xp);
       session = {
@@ -282,6 +465,8 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
       if (!session.active) account.beginSession();
       const n = Math.max(1, count | 0);
       state.stats.kills += n;
+      const ms = state.profile.mapStats[CURRENT_MAP === 'citadelle' ? 'citadelle' : 'strasbourg'];
+      if (ms) ms.kills += n;
       if (head) state.stats.headshots += 1;
       const xp = boss
         ? A.xp.bossKill
@@ -294,7 +479,8 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
       if (r <= 0) return;
       if (!session.active) account.beginSession();
       if (r > state.stats.bestRound) state.stats.bestRound = r;
-      // On récompense la manche terminée dès l'arrivée à la manche suivante (r >= 2)
+      const ms = state.profile.mapStats[CURRENT_MAP === 'citadelle' ? 'citadelle' : 'strasbourg'];
+      if (ms && r > ms.bestRound) ms.bestRound = r;
       const cleared = r - 1;
       if (cleared > 0 && cleared > session.lastRoundAwarded) {
         session.lastRoundAwarded = cleared;
@@ -316,11 +502,18 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
       if (!session.active) account.beginSession();
       session.finished = true;
 
+      const mapKey = CURRENT_MAP === 'citadelle' ? 'citadelle' : 'strasbourg';
+      const ms = state.profile.mapStats[mapKey];
       if (victory) {
         state.stats.victories += 1;
+        if (ms) ms.victories += 1;
         grantXp(A.xp.victory);
       }
       state.stats.games += 1;
+      if (ms) {
+        ms.games += 1;
+        ms.bestRound = Math.max(ms.bestRound, round | 0);
+      }
       state.stats.bestRound = Math.max(state.stats.bestRound, round | 0);
       state.stats.bestPoints = Math.max(state.stats.bestPoints, points | 0);
       const dur = duration > 0 ? Math.floor(duration) : Math.max(1, Math.floor((Date.now() - session.startTime) / 1000));
@@ -330,7 +523,7 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
         id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
         date: new Date().toISOString(),
         mode: multiplayer ? 'coop' : 'solo',
-        map: CURRENT_MAP,
+        map: mapKey,
         round: round | 0,
         kills: kills | 0,
         headshots: headshots | 0,
@@ -339,7 +532,8 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
         victory: Boolean(victory),
         duration: dur,
       };
-      state.history = [entry, ...state.history].slice(0, A.maxHistory);
+      state.history = [entry, ...state.history].slice(0, 12);
+      snapshotPrefsIntoProfile(false);
       saveLocal();
       if (state.mode === 'account' && state.token) account.syncNow(true);
       renderAll();
@@ -357,10 +551,20 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
         : '';
       return `<div class="acc-end-pill">`
         + `<span class="acc-end-xp">+${session.xpGained.toLocaleString('fr-FR')} XP</span>`
-        + `<span>${info.rank.icon} Niv. ${info.level} · <b style="color:${info.rank.color}">${esc(info.rank.name)}</b>${lvUp}</span>`
+        + `<span>${currentEmblem(info)} Niv. ${info.level} · <b style="color:${info.rank.color}">${esc(info.rank.name)}</b>${lvUp}</span>`
         + unlockLine
         + `<div class="acc-end-bar"><i style="width:${info.pct}%"></i></div>`
         + `</div>`;
+    },
+
+    updateCustomization({ bio, emblem }) {
+      if (typeof bio === 'string') state.profile.bio = bio.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 80);
+      if (EMBLEMS.includes(emblem)) state.profile.emblem = emblem;
+      snapshotPrefsIntoProfile(true);
+      saveLocal();
+      authMsg = { kind: 'ok', text: 'Profil personnalisé et sauvegardé !' };
+      if (state.mode === 'account' && state.token) account.syncNow(true);
+      renderAll();
     },
 
     async register(username, password) {
@@ -370,7 +574,7 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
         const res = await api('register', {
           username,
           password,
-          profile: { stats: state.stats, history: state.history, charPref: game.charPref || 0 },
+          profile: buildPayloadObject(),
         });
         if (!res.ok) {
           authMsg = { kind: 'err', text: res.data?.error || 'Impossible de créer le compte.' };
@@ -378,7 +582,12 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
           return false;
         }
         applyServerUser(res.data.user, res.data.token);
-        authMsg = { kind: 'ok', text: `Compte « ${state.username} » créé et progression importée !` };
+        authMsg = {
+          kind: 'ok',
+          text: state.storage === 'neon'
+            ? `Compte « ${state.username} » sauvegardé sur Neon PostgreSQL !`
+            : `Compte « ${state.username} » créé et progression importée !`,
+        };
         activeTab = 'profile';
         renderAll();
         return true;
@@ -398,25 +607,53 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
           username,
           password,
           restoreIfMissing: Boolean(sameLocal),
-          profile: sameLocal ? { stats: state.stats, history: state.history, charPref: game.charPref || 0 } : undefined,
+          profile: sameLocal ? buildPayloadObject() : undefined,
         });
         if (!res.ok) {
           authMsg = { kind: 'err', text: res.data?.error || 'Connexion refusée.' };
           renderModal();
           return false;
         }
-        // Si connexion sur un autre compte, on remplace les stats locales par celles du compte serveur
         if (!sameLocal) {
           state.stats = cleanStats(res.data.user.stats);
-          state.history = Array.isArray(res.data.user.history) ? res.data.user.history.slice(0, A.maxHistory) : [];
+          state.history = Array.isArray(res.data.user.history) ? res.data.user.history.slice(0, 12) : [];
+          state.profile = cleanProfile(res.data.user.profile);
+          applySyncedPrefsToLocal(state.profile);
         }
         applyServerUser(res.data.user, res.data.token);
-        authMsg = { kind: 'ok', text: res.data.restored ? 'Compte restauré et synchronisé sur le serveur !' : `Bon retour, ${state.username} !` };
+        authMsg = {
+          kind: 'ok',
+          text: res.data.restored
+            ? 'Profil local restauré et re-synchronisé sur le serveur !'
+            : `Bon retour, ${state.username} ! (${state.storage === 'neon' ? 'Neon DB' : 'Serveur'})`,
+        };
         activeTab = 'profile';
         renderAll();
         return true;
       } catch {
         authMsg = { kind: 'err', text: 'Serveur inaccessible pour le moment.' };
+        renderModal();
+        return false;
+      }
+    },
+
+    async changePassword(currentPassword, newPassword) {
+      authMsg = { kind: 'info', text: 'Mise à jour du mot de passe…' };
+      renderModal();
+      try {
+        const res = await api('password', { currentPassword, newPassword });
+        if (!res.ok) {
+          authMsg = { kind: 'err', text: res.data?.error || 'Impossible de changer le mot de passe.' };
+          renderModal();
+          return false;
+        }
+        if (res.data?.token) state.token = res.data.token;
+        saveLocal();
+        authMsg = { kind: 'ok', text: 'Mot de passe mis à jour avec succès !' };
+        renderModal();
+        return true;
+      } catch {
+        authMsg = { kind: 'err', text: 'Serveur inaccessible.' };
         renderModal();
         return false;
       }
@@ -432,15 +669,11 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
       state.syncStatus = 'syncing';
       renderTitleStrip();
       try {
-        const res = await api('sync', {
-          stats: state.stats,
-          history: state.history,
-          charPref: game.charPref || 0,
-        });
+        const res = await api('sync', buildPayloadObject());
         if (res.status === 401) {
           state.syncStatus = 'reauth';
           saveLocal();
-          if (!silent) authMsg = { kind: 'err', text: 'Session expirée (redémarrage serveur). Reconnectez-vous dans l\'onglet Compte pour resynchroniser.' };
+          if (!silent) authMsg = { kind: 'err', text: 'Session expirée après redémarrage serveur. Reconnectez-vous ci-dessous pour ré-envoyer votre sauvegarde locale.' };
           renderAll();
           return false;
         }
@@ -450,7 +683,15 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
           return false;
         }
         applyServerUser(res.data.user);
-        if (!silent) { authMsg = { kind: 'ok', text: 'Profil synchronisé avec le serveur.' }; renderModal(); }
+        if (!silent) {
+          authMsg = {
+            kind: 'ok',
+            text: state.storage === 'neon'
+              ? 'Profil complet synchronisé dans Neon PostgreSQL !'
+              : 'Profil synchronisé avec le serveur.',
+          };
+          renderModal();
+        }
         return true;
       } catch {
         state.syncStatus = 'local';
@@ -470,35 +711,73 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
       renderAll();
     },
 
-    exportBackup() {
-      const payload = {
-        v: 1,
+    exportBackupObject() {
+      snapshotPrefsIntoProfile(false);
+      return {
+        v: 2,
+        exportedAt: new Date().toISOString(),
         username: state.username || game.playerName || 'Joueur',
         stats: state.stats,
         history: state.history,
+        profile: state.profile,
         charPref: game.charPref || 0,
       };
-      return 'ZS1:' + btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
+    },
+
+    exportBackup() {
+      return 'ZS1:' + btoa(unescape(encodeURIComponent(JSON.stringify(account.exportBackupObject()))));
+    },
+
+    downloadBackupFile() {
+      const obj = account.exportBackupObject();
+      const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const safeName = String(obj.username || 'survivant').replace(/[^a-zA-Z0-9_-]/g, '_');
+      a.href = url;
+      a.download = `zombie-survival-${safeName}-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      authMsg = { kind: 'ok', text: 'Fichier de sauvegarde .json téléchargé !' };
+      renderModal();
+    },
+
+    importBackupObject(parsed) {
+      if (!parsed || typeof parsed !== 'object' || !parsed.stats) {
+        authMsg = { kind: 'err', text: 'Fichier de sauvegarde invalide.' };
+        renderModal();
+        return false;
+      }
+      const merged = mergeLocalAndServer(state, parsed);
+      state.stats = merged.stats;
+      state.history = merged.history;
+      state.profile = merged.profile;
+      applySyncedPrefsToLocal(state.profile);
+      saveLocal();
+      if (state.mode === 'account' && state.token) account.syncNow(true);
+      authMsg = { kind: 'ok', text: 'Sauvegarde complète importée et fusionnée avec succès !' };
+      onProfileChange?.({ username: state.username, charPref: parsed.charPref, profile: state.profile });
+      onLevelChange?.(levelInfo(state.stats.xp).level);
+      renderAll();
+      return true;
     },
 
     importBackup(code) {
       const s = String(code || '').trim();
+      if (s.startsWith('{')) {
+        try { return account.importBackupObject(JSON.parse(s)); }
+        catch { authMsg = { kind: 'err', text: 'JSON invalide.' }; renderModal(); return false; }
+      }
       if (!s.startsWith('ZS1:')) {
-        authMsg = { kind: 'err', text: 'Code invalide (doit commencer par ZS1:).' };
+        authMsg = { kind: 'err', text: 'Code invalide (doit commencer par ZS1: ou être un fichier .json).' };
         renderModal();
         return false;
       }
       try {
         const parsed = JSON.parse(decodeURIComponent(escape(atob(s.slice(4)))));
-        const merged = mergeLocalAndServer(state, parsed);
-        state.stats = merged.stats;
-        state.history = merged.history;
-        saveLocal();
-        if (state.mode === 'account' && state.token) account.syncNow(true);
-        authMsg = { kind: 'ok', text: 'Sauvegarde importée et fusionnée avec succès !' };
-        onLevelChange?.(levelInfo(state.stats.xp).level);
-        renderAll();
-        return true;
+        return account.importBackupObject(parsed);
       } catch {
         authMsg = { kind: 'err', text: 'Impossible de lire ce code de sauvegarde.' };
         renderModal();
@@ -512,7 +791,8 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
       authMsg = null;
       const modal = document.getElementById('accountModal');
       if (modal) modal.classList.remove('hidden');
-      renderModal();
+      if (tab === 'leaderboard') fetchLeaderboard();
+      else renderModal();
     },
 
     closeModal() {
@@ -543,11 +823,11 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
   function syncBadgeHtml() {
     if (state.mode === 'account' && state.syncStatus === 'synced') {
       return state.storage === 'neon'
-        ? '<span class="acc-sync ok" style="border-color:rgba(34,211,238,0.6);color:#67e8f9;background:rgba(8,51,68,0.6)">⚡ Neon DB</span>'
-        : '<span class="acc-sync ok">☁ Synchronisé</span>';
+        ? '<span class="acc-sync ok" style="border-color:rgba(34,211,238,0.65);color:#67e8f9;background:rgba(8,51,68,0.65)">⚡ Neon DB</span>'
+        : '<span class="acc-sync ok">☁ Serveur</span>';
     }
     if (state.mode === 'account' && state.syncStatus === 'syncing') return '<span class="acc-sync">↻ Synchro…</span>';
-    if (state.mode === 'account' && state.syncStatus === 'reauth') return '<span class="acc-sync warn">⚠ Reconnexion requise</span>';
+    if (state.mode === 'account' && state.syncStatus === 'reauth') return '<span class="acc-sync warn">⚠ Reconnexion</span>';
     return '<span class="acc-sync local">💾 Local</span>';
   }
 
@@ -560,7 +840,7 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
     const xpEl = document.getElementById('accStripXp');
     const fillEl = document.getElementById('accStripFill');
     const syncEl = document.getElementById('accStripSync');
-    if (iconEl) iconEl.textContent = info.rank.icon;
+    if (iconEl) iconEl.textContent = currentEmblem(info);
     if (nameEl) nameEl.textContent = name;
     if (rankEl) {
       rankEl.textContent = `NIV. ${info.level} · ${info.rank.name.toUpperCase()}`;
@@ -576,6 +856,7 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
     if (!modal || !modalOpen) return;
     const info = levelInfo(state.stats.xp);
     const st = state.stats;
+    const ms = state.profile.mapStats || defaultMapStats();
     const hsRate = st.kills > 0 ? Math.round((st.headshots / st.kills) * 100) : 0;
     const displayName = state.mode === 'account' && state.username ? state.username : (game.playerName || 'Joueur');
     const modeTag = state.mode === 'account' ? 'COMPTE ENREGISTRÉ' : 'MODE INVITÉ';
@@ -584,11 +865,17 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
       ? `<div class="acc-msg ${authMsg.kind}">${esc(authMsg.text)}</div>`
       : '';
 
+    const storageBannerHtml = state.serverPersistent === true
+      ? `<div class="acc-msg ok" style="border-color:rgba(34,211,238,0.45);background:rgba(8,51,68,0.45);color:#a5f3fc">⚡ <b>Base Neon PostgreSQL active</b> — vos comptes, stats, réglages et classements sont permanents (zéro perte au redémarrage du serveur).</div>`
+      : state.serverPersistent === false
+        ? `<div class="acc-msg info" style="border-color:rgba(251,191,36,0.45);background:rgba(120,53,15,0.35);color:#fde68a">⚠ <b>Stockage serveur temporaire (JSON)</b> — sur Render, définissez la variable <code>DATABASE_URL</code> (Neon PostgreSQL gratuit) pour ne jamais rien perdre au redémarrage. Vos données restent copiées en local et exportables en <code>.json</code>.</div>`
+        : '';
+
     const histHtml = state.history.length
       ? `<table class="acc-hist-table">
           <thead><tr><th>DATE</th><th>CARTE</th><th>MODE</th><th>MANCHE</th><th>ÉLIM.</th><th>XP</th><th>ISSUE</th></tr></thead>
           <tbody>
-            ${state.history.slice(0, 6).map((m) => {
+            ${state.history.slice(0, 8).map((m) => {
               const d = m.date ? m.date.slice(5, 16).replace('T', ' ') : '—';
               const mapLabel = m.map === 'citadelle' ? '🏰 Besançon' : '⛪ Strasbourg';
               const resBadge = m.victory
@@ -618,11 +905,18 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
         + `</div>`;
     }).join('');
 
+    const emblemButtons = EMBLEMS.map((em) => {
+      const active = state.profile.emblem === em;
+      const label = em === 'auto' ? `${info.rank.icon} Auto` : em;
+      return `<button type="button" class="btn acc-btn-sub" data-emblem="${em}" style="padding:4px 8px;font-size:13px;${active ? 'border-color:#22d3ee;background:rgba(8,51,68,0.75);color:#fff' : ''}">${label}</button>`;
+    }).join('');
+
     const profileTabHtml = `
       <div class="acc-xp-hero">
         <div class="acc-xp-top">
           <div>
-            <span class="acc-rank-pill" style="color:${info.rank.color};border-color:${info.rank.color}55">${info.rank.icon} NIVEAU ${info.level} · ${esc(info.rank.name.toUpperCase())}</span>
+            <span class="acc-rank-pill" style="color:${info.rank.color};border-color:${info.rank.color}55">${currentEmblem(info)} NIVEAU ${info.level} · ${esc(info.rank.name.toUpperCase())}</span>
+            ${state.profile.bio ? `<div style="margin-top:5px;font-size:12px;color:#cbd5e1;font-style:italic">« ${esc(state.profile.bio)} »</div>` : ''}
             ${info.nextRank ? `<small class="acc-next-rank">Prochain grade : ${info.nextRank.icon} ${esc(info.nextRank.name)} (Niv. ${info.nextRank.level})</small>` : '<small class="acc-next-rank">Grade maximal atteint !</small>'}
           </div>
           <div class="acc-xp-nums">
@@ -631,6 +925,28 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
           </div>
         </div>
         <div class="acc-xp-bar-lg"><i style="width:${info.pct}%"></i></div>
+      </div>
+
+      <div class="acc-section">
+        <div class="acc-sec-title">🗺 RECORDS PAR CARTE</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+          <div class="acc-stat" style="text-align:left;padding:10px 12px">
+            <span style="color:#ffd24a;font-weight:bold">⛪ STRASBOURG — GRANDE ÎLE</span>
+            <div style="margin-top:6px;font-size:12px;color:#e2e8f0;display:flex;justify-content:space-between">
+              <span>Manche max : <b>${ms.strasbourg.bestRound}</b></span>
+              <span>Élim. : <b>${ms.strasbourg.kills.toLocaleString('fr-FR')}</b></span>
+              <span>Victoires : <b style="color:#4ade80">${ms.strasbourg.victories}</b></span>
+            </div>
+          </div>
+          <div class="acc-stat" style="text-align:left;padding:10px 12px;border-color:rgba(34,211,238,0.35)">
+            <span style="color:#67e8f9;font-weight:bold">🏰 BESANÇON — CITADELLE VAUBAN</span>
+            <div style="margin-top:6px;font-size:12px;color:#e2e8f0;display:flex;justify-content:space-between">
+              <span>Manche max : <b>${ms.citadelle.bestRound}</b></span>
+              <span>Élim. : <b>${ms.citadelle.kills.toLocaleString('fr-FR')}</b></span>
+              <span>Parties : <b>${ms.citadelle.games}</b></span>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div class="acc-section">
@@ -644,23 +960,50 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
         <div class="acc-stat"><span>TIRS À LA TÊTE</span><b>${st.headshots.toLocaleString('fr-FR')} <small>(${hsRate}%)</small></b></div>
         <div class="acc-stat"><span>RÉANIMATIONS</span><b>${st.revives}</b></div>
         <div class="acc-stat"><span>PARTIES JOUÉES</span><b>${st.games}</b></div>
-        <div class="acc-stat"><span>VICTOIRES</span><b style="color:#4ade80">${st.victories}</b></div>
+        <div class="acc-stat"><span>VICTOIRES · TROPHÉES</span><b style="color:#4ade80">${st.victories} · 🏆 ${state.profile.trophies || 0}</b></div>
         <div class="acc-stat"><span>TEMPS SURVÉCU</span><b>${fmtDuration(st.timePlayed)}</b></div>
         <div class="acc-stat"><span>RECORD DE POINTS</span><b style="color:#ffd24a">${st.bestPoints.toLocaleString('fr-FR')}</b></div>
       </div>
 
-      <div class="acc-section">
+      <form class="acc-form-card" id="formAccCustomize" style="margin-top:12px">
+        <div class="acc-sec-title">🎨 PERSONNALISER MON PROFIL</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">${emblemButtons}</div>
+        <div class="acc-backup-row">
+          <input type="text" id="accBioInput" maxlength="80" placeholder="Votre devise / bio (affichée dans le profil et le classement)…" value="${esc(state.profile.bio)}" />
+          <button type="submit" class="btn acc-btn-primary">ENREGISTRER</button>
+        </div>
+      </form>
+
+      <div class="acc-section" style="margin-top:12px">
         <div class="acc-sec-title">📜 DERNIÈRES PARTIES</div>
         ${histHtml}
       </div>
     `;
 
+    const backupCardHtml = `
+      <div class="acc-form-card">
+        <div class="acc-sec-title">💾 SAUVEGARDE COMPLÈTE (.JSON &amp; CODE PORTABLE)</div>
+        <p class="acc-form-note">Inclut votre XP, vos records par carte, vos réglages, vos touches et votre personnalisation. Utile pour sauvegarder sur disque ou transférer sur un autre PC.</p>
+        <div class="acc-backup-row" style="margin-bottom:8px">
+          <button type="button" class="btn acc-btn-primary" id="btnAccDownloadJson">⬇ TÉLÉCHARGER (.JSON)</button>
+          <button type="button" class="btn acc-btn-sub" id="btnAccUploadJson">⬆ RESTAURER UN FICHIER (.JSON)</button>
+          <input type="file" id="accFileInput" accept=".json,application/json" style="display:none" />
+        </div>
+        <div class="acc-backup-row">
+          <button type="button" class="btn acc-btn-sub" id="btnAccExport">COPIER CODE ZS1</button>
+          <input type="text" id="accImportInput" placeholder="Coller un code ZS1:…" autocomplete="off" />
+          <button type="button" class="btn acc-btn-sub" id="btnAccImport">IMPORTER</button>
+        </div>
+      </div>
+    `;
+
     const authTabHtml = state.mode === 'account'
       ? `
+        ${storageBannerHtml}
         <div class="acc-connected-card">
           <div>
             <div class="acc-conn-title">Connecté en tant que <b style="color:#ffd24a">${esc(state.username)}</b></div>
-            <div class="acc-conn-sub">Votre XP, vos grades et vos records sont sauvegardés localement et synchronisés avec le serveur.</div>
+            <div class="acc-conn-sub">Synchro auto à chaque manche, fin de partie, changement d'options et fermeture d'onglet · Dernière synchro : <b>${fmtTimeShort(state.lastSync)}</b></div>
           </div>
           <div class="acc-conn-actions">
             <button type="button" class="btn acc-btn-primary" id="btnAccSync">☁ SYNCHRONISER</button>
@@ -669,27 +1012,28 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
         </div>
         ${state.syncStatus === 'reauth' ? `
           <form class="acc-form-card" id="formAccReauth">
-            <div class="acc-sec-title">🔄 RESYNCHRONISER LA SESSION</div>
-            <p class="acc-form-note">Le serveur a redémarré : saisissez votre mot de passe pour ré-envoyer automatiquement votre profil local (${st.xp.toLocaleString('fr-FR')} XP).</p>
+            <div class="acc-sec-title">🔄 RESYNCHRONISER APRÈS REDÉMARRAGE SERVEUR</div>
+            <p class="acc-form-note">Votre progression locale complète (${st.xp.toLocaleString('fr-FR')} XP · Niv. ${info.level} + réglages) est intacte ! Saisissez votre mot de passe pour la ré-envoyer immédiatement sur le serveur.</p>
             <div class="acc-field"><label>Mot de passe</label><input type="password" id="accReauthPass" minlength="4" maxlength="64" required autocomplete="current-password" /></div>
             <button type="submit" class="btn acc-btn-primary">RECONNECTER &amp; RESTAURER</button>
           </form>
         ` : ''}
-        <div class="acc-form-card">
-          <div class="acc-sec-title">💾 CODE DE SAUVEGARDE PORTABLE</div>
-          <p class="acc-form-note">Copiez ce code pour transférer votre carrière vers un autre navigateur ou restaurer votre progression à tout moment.</p>
+        ${backupCardHtml}
+        <form class="acc-form-card" id="formAccPassword">
+          <div class="acc-sec-title">🔒 CHANGER DE MOT DE PASSE</div>
           <div class="acc-backup-row">
-            <button type="button" class="btn acc-btn-sub" id="btnAccExport">COPIER MON CODE</button>
-            <input type="text" id="accImportInput" placeholder="Coller un code ZS1:…" autocomplete="off" />
-            <button type="button" class="btn acc-btn-sub" id="btnAccImport">IMPORTER</button>
+            <input type="password" id="accOldPass" minlength="4" maxlength="64" required placeholder="Mot de passe actuel" autocomplete="current-password" />
+            <input type="password" id="accNewPass" minlength="4" maxlength="64" required placeholder="Nouveau mot de passe (4+ car.)" autocomplete="new-password" />
+            <button type="submit" class="btn acc-btn-sub">MODIFIER</button>
           </div>
-        </div>
+        </form>
       `
       : `
+        ${storageBannerHtml}
         <div class="acc-auth-grid">
           <form class="acc-form-card" id="formAccLogin">
             <div class="acc-sec-title">🔑 SE CONNECTER</div>
-            <p class="acc-form-note">Retrouvez votre compte, votre niveau et vos statistiques de carrière.</p>
+            <p class="acc-form-note">Retrouvez votre compte, votre niveau, vos réglages et vos statistiques de carrière.</p>
             <div class="acc-field"><label for="accLoginUser">Pseudo</label><input type="text" id="accLoginUser" maxlength="16" required autocomplete="username" placeholder="Ex: Survivor67" /></div>
             <div class="acc-field"><label for="accLoginPass">Mot de passe</label><input type="password" id="accLoginPass" minlength="4" maxlength="64" required autocomplete="current-password" placeholder="••••" /></div>
             <button type="submit" class="btn acc-btn-primary">CONNEXION</button>
@@ -697,31 +1041,24 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
 
           <form class="acc-form-card" id="formAccRegister">
             <div class="acc-sec-title">✨ CRÉER UN COMPTE</div>
-            <p class="acc-form-note">Votre progression actuelle (${st.xp.toLocaleString('fr-FR')} XP · Niv. ${info.level}) sera importée automatiquement.</p>
+            <p class="acc-form-note">Votre progression actuelle (${st.xp.toLocaleString('fr-FR')} XP · Niv. ${info.level}) et vos réglages seront importés automatiquement.</p>
             <div class="acc-field"><label for="accRegUser">Pseudo (3–16 car.)</label><input type="text" id="accRegUser" minlength="3" maxlength="16" required autocomplete="username" value="${esc(game.playerName || '')}" /></div>
             <div class="acc-field"><label for="accRegPass">Mot de passe (4+ car.)</label><input type="password" id="accRegPass" minlength="4" maxlength="64" required autocomplete="new-password" placeholder="Minimum 4 caractères" /></div>
             <button type="submit" class="btn acc-btn-go">CRÉER &amp; LIER MON PROFIL</button>
           </form>
         </div>
-
-        <div class="acc-form-card">
-          <div class="acc-sec-title">💾 SAUVEGARDE PORTABLE (SANS SERVEUR)</div>
-          <div class="acc-backup-row">
-            <button type="button" class="btn acc-btn-sub" id="btnAccExport">COPIER MON CODE</button>
-            <input type="text" id="accImportInput" placeholder="Coller un code ZS1:…" autocomplete="off" />
-            <button type="button" class="btn acc-btn-sub" id="btnAccImport">IMPORTER</button>
-          </div>
-        </div>
+        ${backupCardHtml}
       `;
 
     const lbRows = leaderboardData.players.map((pl, idx) => {
       const lv = levelInfo(pl.xp);
       const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`;
+      const em = pl.emblem && pl.emblem !== 'auto' ? pl.emblem : lv.rank.icon;
       const isMe = state.username && pl.username.toLowerCase() === state.username.toLowerCase();
-      return `<tr${isMe ? ' style="background:rgba(34,211,238,0.12)"' : ''}>
+      return `<tr${isMe ? ' style="background:rgba(34,211,238,0.12)"' : ''}${pl.bio ? ` title="${esc(pl.bio)}"` : ''}>
         <td><b>${medal}</b></td>
-        <td><b style="color:${isMe ? '#67e8f9' : '#f8fafc'}">${esc(pl.username)}</b></td>
-        <td><span style="color:${lv.rank.color}">${lv.rank.icon} Niv. ${lv.level}</span></td>
+        <td><b style="color:${isMe ? '#67e8f9' : '#f8fafc'}">${em} ${esc(pl.username)}</b></td>
+        <td><span style="color:${lv.rank.color}">Niv. ${lv.level}</span></td>
         <td><b>${pl.bestRound}</b></td>
         <td>${pl.kills.toLocaleString('fr-FR')}</td>
         <td class="acc-xp-col">${pl.xp.toLocaleString('fr-FR')} XP</td>
@@ -740,7 +1077,7 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
             ? `<div class="acc-empty">${esc(leaderboardData.err)}</div>`
             : lbRows
               ? `<table class="acc-hist-table">
-                  <thead><tr><th>RANG</th><th>SURVIVANT</th><th>GRADE</th><th>RECORD</th><th>ÉLIM.</th><th>XP</th></tr></thead>
+                  <thead><tr><th>RANG</th><th>SURVIVANT</th><th>NIVEAU</th><th>RECORD</th><th>ÉLIM.</th><th>XP</th></tr></thead>
                   <tbody>${lbRows}</tbody>
                 </table>`
               : '<div class="acc-empty">Aucun survivant classé pour l\'instant. Créez un compte pour entrer dans le classement !</div>'}
@@ -751,7 +1088,7 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
       <div class="acc-dialog">
         <div class="acc-header">
           <div class="acc-head-left">
-            <div class="acc-emblem" style="border-color:${info.rank.color}88">${info.rank.icon}</div>
+            <div class="acc-emblem" style="border-color:${info.rank.color}88">${currentEmblem(info)}</div>
             <div>
               <div class="acc-head-name">${esc(displayName)} <span class="acc-mode-tag">${modeTag}</span> ${syncBadgeHtml()}</div>
               <div class="acc-head-sub">Niv. ${info.level} · ${esc(info.rank.name)} · Carrière Strasbourg &amp; Besançon</div>
@@ -763,7 +1100,7 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
         <div class="acc-tabs">
           <button type="button" class="acc-tab ${activeTab === 'profile' ? 'active' : ''}" data-acc-tab="profile">📊 PROFIL &amp; CARRIÈRE</button>
           <button type="button" class="acc-tab ${activeTab === 'leaderboard' ? 'active' : ''}" data-acc-tab="leaderboard">🏆 CLASSEMENT</button>
-          <button type="button" class="acc-tab ${activeTab === 'auth' ? 'active' : ''}" data-acc-tab="auth">🔐 COMPTE &amp; SYNCHRO</button>
+          <button type="button" class="acc-tab ${activeTab === 'auth' ? 'active' : ''}" data-acc-tab="auth">🔐 COMPTE &amp; SAUVEGARDE</button>
         </div>
 
         <div class="acc-body">
@@ -784,6 +1121,19 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
       });
     });
     modal.querySelector('#btnAccLbRefresh')?.addEventListener('click', () => fetchLeaderboard());
+
+    // Personnalisation du profil (emblème + bio)
+    modal.querySelectorAll('[data-emblem]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const bioVal = modal.querySelector('#accBioInput')?.value ?? state.profile.bio;
+        account.updateCustomization({ bio: bioVal, emblem: b.dataset.emblem });
+      });
+    });
+    modal.querySelector('#formAccCustomize')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      account.updateCustomization({ bio: modal.querySelector('#accBioInput')?.value || '', emblem: state.profile.emblem });
+    });
+
     modal.querySelector('#formAccLogin')?.addEventListener('submit', (e) => {
       e.preventDefault();
       account.login(modal.querySelector('#accLoginUser').value, modal.querySelector('#accLoginPass').value);
@@ -796,8 +1146,26 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
       e.preventDefault();
       account.login(state.username, modal.querySelector('#accReauthPass').value);
     });
+    modal.querySelector('#formAccPassword')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      account.changePassword(modal.querySelector('#accOldPass').value, modal.querySelector('#accNewPass').value);
+    });
     modal.querySelector('#btnAccSync')?.addEventListener('click', () => account.syncNow(false));
     modal.querySelector('#btnAccLogout')?.addEventListener('click', () => account.logout());
+    modal.querySelector('#btnAccDownloadJson')?.addEventListener('click', () => account.downloadBackupFile());
+    const fileInp = modal.querySelector('#accFileInput');
+    modal.querySelector('#btnAccUploadJson')?.addEventListener('click', () => fileInp?.click());
+    fileInp?.addEventListener('change', async () => {
+      const f = fileInp.files?.[0];
+      if (!f) return;
+      try {
+        const text = await f.text();
+        account.importBackup(text);
+      } catch {
+        authMsg = { kind: 'err', text: 'Impossible de lire ce fichier.' };
+        renderModal();
+      }
+    });
     modal.querySelector('#btnAccExport')?.addEventListener('click', async () => {
       const code = account.exportBackup();
       let copied = false;
@@ -828,7 +1196,6 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
   // ------------------------------------------------ Initialisation & listeners DOM
   loadLocal();
 
-  // Clics sur les boutons d'ouverture du profil
   document.getElementById('btnOpenAccount')?.addEventListener('click', (e) => {
     e.stopPropagation();
     account.openModal('profile');
@@ -848,15 +1215,38 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
     });
   }
 
+  // Auto-save & flush réseau à la fermeture ou au masquage d'onglet + intervalle de sécurité 45 s
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) flushOnExit();
+  });
+  window.addEventListener('pagehide', flushOnExit);
+  setInterval(() => {
+    if (dirtySync && state.mode === 'account' && state.token && state.syncStatus === 'synced') {
+      account.syncNow(true);
+    }
+  }, 45000);
+
   renderAll();
   onLevelChange?.(levelInfo(state.stats.xp).level);
 
+  // Sonde silencieuse de l'état de persistance serveur (/api/account/health)
+  api('health', null, 'GET').then((res) => {
+    if (res.ok && res.data) {
+      state.storage = res.data.storage || state.storage;
+      state.serverPersistent = Boolean(res.data.persistent);
+      renderAll();
+    }
+  }).catch(() => {});
+
   // Vérification silencieuse de la session serveur au chargement (mode hybride)
   if (state.mode === 'account' && state.token) {
-    onProfileChange?.({ username: state.username });
+    onProfileChange?.({ username: state.username, profile: state.profile });
     api('me', null, 'GET').then((res) => {
       if (res.ok && res.data?.user) {
+        const localXp = state.stats.xp;
         applyServerUser(res.data.user);
+        // Si le client avait accumulé plus d'XP hors-ligne que le serveur, on pousse aussitôt
+        if (localXp > (res.data.user.stats?.xp || 0)) account.syncNow(true);
       } else if (res.status === 401) {
         state.syncStatus = 'reauth';
         renderAll();

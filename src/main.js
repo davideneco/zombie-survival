@@ -313,7 +313,10 @@ const game = {
   reviveTimer: 0,
   reviveTarget: null,
 
-  saveSettings() { try { localStorage.setItem('zombie_settings', JSON.stringify(settings)); } catch {} },
+  saveSettings() {
+    try { localStorage.setItem('zombie_settings', JSON.stringify(settings)); } catch {}
+    this.account?.onSettingsChanged?.();
+  },
 
   // Personnage du joueur local (celui des coéquipiers voient) : le choix du menu en solo, l'emplacement attribué en salon
   localCharacter() { return charOf(this.isMultiplayer ? this.mySlot : this.charPref); },

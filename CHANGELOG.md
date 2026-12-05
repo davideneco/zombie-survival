@@ -2,6 +2,21 @@
 
 Chaque changement est poussé sur `main` (déploiement Render) avec un nouveau numéro de version et sa description ici.
 
+## v0.115.0 (2026-12-05)
+- **Persistance anti-redémarrage Render + Neon PostgreSQL (`server/accounts.mjs`, `render.yaml`, `.env.example`)** :
+  - Secret de session dérivé de façon déterministe de `DATABASE_URL` (si `AUTH_SECRET` n'est pas défini manuellement) : les sessions JWT ne sont plus invalidées quand le serveur Render redémarre ou sort de veille.
+  - Migration SQL automatique (`ALTER TABLE zombie_accounts ADD COLUMN IF NOT EXISTS profile JSONB`) pour sauvegarder l'intégralité du profil dans Neon : XP, stats globales, **records par carte** (Strasbourg & Besançon), historique (12 parties), personnage préféré, emblème, bio, trophées, réglages (`zombie_settings`) et touches (`zombie_keybinds`).
+  - Ajout de `render.yaml` (Blueprint Render prêt à l'emploi avec `DATABASE_URL` Neon + `AUTH_SECRET` + `healthCheckPath: /api/account/health`) et `.env.example`.
+- **Sauvegarde résiliente & zéro perte côté client (`src/account.js`, `src/main.js`)** :
+  - Double miroir `localStorage` (`zombie_account_v1` + `zombie_account_backup_v2`), synchronisation automatique sur changement d'options (`saveSettings`), changement de manche, passage de niveau, toutes les 45 s si modifié, et flush garanti via `fetch(..., { keepalive: true })` à la fermeture ou au masquage de l'onglet (`pagehide` / `visibilitychange`).
+  - Téléchargement & restauration en 1 clic d'un fichier de sauvegarde complet **`.json`** (`⬇ TÉLÉCHARGER (.JSON)` / `⬆ RESTAURER UN FICHIER (.JSON)`) en plus du code portable `ZS1:`, avec fusion intelligente sans perte.
+  - Bandeau d'état serveur dans l'onglet *Compte & Sauvegarde* indiquant immédiatement si **⚡ Neon PostgreSQL** est actif ou si le serveur tourne sur le stockage JSON temporaire.
+- **Profil enrichi & sécurité** :
+  - Personnalisation du profil (**13 emblèmes** + **devise / bio** affichés sur l'accueil, la modale et le classement).
+  - Cartes **🗺 Records par carte** (*Strasbourg — Grande Île* & *Besançon — Citadelle Vauban*).
+  - Changement de mot de passe (`POST /api/account/password`) directement depuis *Compte & Sauvegarde*.
+- Vérifié : build Vite (`npx vite build`, 130 modules, 8,85 s), test d'intégration Node complet de `server/accounts.mjs` (`/health`, `/register`, `/sync` avec `bio`/`emblem`/`mapStats`/`trophies`, `/password`, `/login` nouveau mot de passe, `/leaderboard`), et test Playwright headless Chromium sur l'interface Profil & Compte (création de compte, personnalisation emblème/bio, export/import `.json`, changement de mot de passe, double miroir `localStorage`, inspection visuelle de `profile_modal.png` et `auth_modal.png`, **0 erreur console/page**). Non vérifié : connexion vers une vraie base Neon distante (aucune `DATABASE_URL` dans cette VM) et redémarrage réel sur Render.com.
+
 ## v0.114.0 (2026-12-05)
 - **Base de données Neon PostgreSQL & Classement global (`server/accounts.mjs`, `src/account.js`)** : intégration officielle de `@neondatabase/serverless` activée automatiquement dès que `DATABASE_URL` (ou `NEON_DATABASE_URL`) est renseignée sur Render (création automatique de la table `zombie_accounts` + index XP, bascule transparente sur `.data/accounts.json` en local), ajout des endpoints `/api/account/health` et `/api/account/leaderboard`, badge `⚡ Neon DB`, suivi de la carte jouée (`⛪ Strasbourg` / `🏰 Besançon`) dans l'historique et nouvel onglet **🏆 Classement** dans la fenêtre Compte.
 - **Ambiance & éclairages Néon tactiques sur la Citadelle (`src/citadelle/materials.js`, `src/citadelle/basements.js`, `src/citadelle/index.js`)** :

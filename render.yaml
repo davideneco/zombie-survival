@@ -1,0 +1,16 @@
+# Blueprint Render.com pour Zombie Survival (WebSocket /mp + API Comptes Neon PostgreSQL)
+services:
+  - type: web
+    name: zombie-survival
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/account/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATABASE_URL
+        sync: false # Coller ici votre chaîne de connexion Neon PostgreSQL (postgresql://...@ep-....neon.tech/neondb?sslmode=require)
+      - key: AUTH_SECRET
+        generateValue: true
