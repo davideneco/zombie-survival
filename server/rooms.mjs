@@ -1,7 +1,7 @@
 // Relais multijoueur : salons à code de 4 lettres, 4 joueurs max.
 // Le serveur ne simule rien : le premier joueur (hôte) fait tourner le jeu, le serveur relaie les messages.
 import { WebSocketServer } from 'ws';
-import { CONFIG } from '../src/config.js';
+import { CONFIG, MAPS } from '../src/config.js';
 import { cleanChat } from '../src/chatText.js';
 
 const MAX_PLAYERS = 4;
@@ -73,7 +73,7 @@ function onMessage(ws, raw) {
     if (ws.room) leave(ws);
     const reqCode = typeof msg.code === 'string' ? msg.code.toUpperCase().trim() : '';
     const code = (/^[A-Z]{4}$/.test(reqCode) && !rooms.has(reqCode)) ? reqCode : makeCode();
-    const map = 'strasbourg'; // une seule carte
+    const map = MAPS[msg.map] ? msg.map : 'strasbourg';
     const room = { code, host: ws.pid, started: false, map, members: new Map() };
     const slot0 = freeSlot(room, msg.slot);
     room.members.set(ws.pid, { id: ws.pid, name, ws, slot: slot0 });

@@ -823,7 +823,7 @@ export class Hud {
   // Carte plein écran : plan de l'île + zones, portes, machines, joueurs
   drawMap(world, player, teammates, myColor) {
     if (!this.mapOpen) return;
-    world.mapAt?.(player.pos.x, player.pos.z); // the plan of the area the local player is in (island, station, Krutenau)
+    world.mapAt?.(player.pos.x, player.pos.z, player.pos.y); // the plan of the area the local player is in (island, station, Krutenau, basements)
     if (!world.mapImage) return;
     const cv = this.el.mapCanvas;
     const W = window.innerWidth, H = window.innerHeight;
@@ -841,11 +841,14 @@ export class Hud {
 
     // zones
     ctx.textAlign = 'center';
-    const here = world.zoneOf(player.pos.x, player.pos.z);
+    const here = world.zoneOf(player.pos.x, player.pos.z, player.pos.y);
+    const layer = world.mapLayerFilter; // 'surface' | 'basement' | undefined
+    const isBasLayer = layer === 'basement';
     // 27 zones : la police suit la surface de la zone (les petites zones du centre restent lisibles), les zones encore fermées sont
     // plus pâles
     world.zoneCenters.forEach((c, i) => {
       if (!c) return;
+      if (layer && (c.area === 'basement') !== isBasLayer) return;
       const [x, y] = P(c.x, c.z);
       const size = Math.round(11 + Math.sqrt(world.zoneArea?.[i] || 8000) / 20) + (i === here ? 3 : 0);
       ctx.font = `bold ${size}px Impact, Arial`;
@@ -859,6 +862,7 @@ export class Hud {
     for (const pt of world.sealedPoints || []) { const [x, y] = P(pt.x, pt.z); ctx.fillRect(x - 1.5, y - 1.5, 3, 3); }
     // portes
     for (const d of world.doors) {
+      if (layer && (d.area === 'basement') !== isBasLayer) continue;
       ctx.fillStyle = d.open ? 'rgba(80,220,120,0.6)' : '#ff4433';
       for (const pt of d.points) { const [x, y] = P(pt.x, pt.z); ctx.fillRect(x - 2, y - 2, 4, 4); }
       if (!d.open && d.points.length) {
@@ -900,8 +904,8 @@ export class Hud {
       ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.stroke();
       ctx.fillStyle = '#fff'; ctx.font = 'bold 10px Arial'; ctx.fillText(label, px, py + 3.5);
     };
-    for (const s of world.stations || []) icon(s.x, s.z, '#2a9d4a', '⁍');
-    for (const w of world.wallWeapons || []) icon(w.pos.x, w.pos.z, '#d98a2b', '⌐');
+    for (const s of world.stations || []) { if (layer && ((s.y ?? 0) < -1.5) !== isBasLayer) continue; icon(s.x, s.z, '#2a9d4a', '⁍'); }
+    for (const w of world.wallWeapons || []) { if (layer && ((w.pos?.y ?? 0) < -1.5) !== isBasLayer) continue; icon(w.pos.x, w.pos.z, '#d98a2b', '⌐'); }
     // parking des motos : carré arrondi bleu « P » (forme différente des pastilles rondes) ; les motos garées s'affichent à côté (leurs
     // positions sont à 2 m l'une de l'autre) ; une moto qui roule s'affiche à sa vraie place. M : moto (solo), G : grosse moto (2 places)
     const pks = world.parkings || [];
@@ -955,7 +959,7 @@ export class Hud {
       else { ctx.fillStyle = col; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(qx - 9, qy - 9, 18, 18, 4); ctx.fill(); ctx.stroke(); ctx.fillStyle = '#fff'; ctx.font = 'bold 13px Arial'; ctx.fillText('T', qx, qy + 4.5); }
     }
     if (world.tram?.substation) { const [qx, qy] = P(world.tram.substation.x, world.tram.substation.z); ctx.fillStyle = '#e8c04a'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(qx, qy, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ctx.fillStyle = '#000'; ctx.font = 'bold 11px Arial'; ctx.fillText('⚡', qx, qy + 4); } // sous-station du tram
-    for (const m of world.machines || []) if (m.type !== 'box' || m.active) {
+    for (const m of world.machines || []) if ((m.type !== 'box' || m.active) && (!layer || ((m.pos?.y ?? 0) < -1.5) === isBasLayer)) {
       if (m.type === 'nvg') {
         const [qx, qy] = P(m.pos.x, m.pos.z);
         ctx.fillStyle = '#39ff6a'; ctx.strokeStyle = '#062010'; ctx.lineWidth = 1.8;

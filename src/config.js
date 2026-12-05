@@ -12,8 +12,68 @@ export const PAP_LEVELS = [
   { roman: 'III', price: 20000, color: 0xff6a10, tracer: 0xff8a30, flash: 0xffb060, dmg: 5, ray: 3, head: 1.4, pierce: 4, mag: 1.5, magX: 1.33, reserve: 2.5, reload: 0.75, spread: 0.7, ammo: 5, pulseHz: 2 },
 ];
 
-// Une seule carte : la Grande Île de Strasbourg (v0.78.1 : circuit d'essais et arène de test retirés)
-export const CURRENT_MAP = 'strasbourg';
+export const MAPS = {
+  strasbourg: {
+    id: 'strasbourg',
+    name: 'Strasbourg — Grande Île',
+    short: 'Grande Île, Strasbourg',
+    badge: 'GRANDE MAP',
+    desc: '27 quartiers, tramway, TGV, cathédrale & boss final',
+  },
+  citadelle: {
+    id: 'citadelle',
+    name: 'Besançon — Citadelle Vauban',
+    short: 'Citadelle de Besançon',
+    badge: 'NOUVELLE MAP',
+    desc: 'Forteresse Vauban, 10 zones, bâtiments fortifiés & sous-sols voûtés',
+  },
+};
+
+function resolveCurrentMap() {
+  try {
+    if (typeof location !== 'undefined') {
+      const m = new URLSearchParams(location.search).get('map');
+      if (m && MAPS[m]) {
+        try { localStorage.setItem('zombie_map', m); } catch {}
+        return m;
+      }
+    }
+    if (typeof localStorage !== 'undefined') {
+      const saved = localStorage.getItem('zombie_map');
+      if (saved && MAPS[saved]) return saved;
+    }
+  } catch {}
+  return 'strasbourg';
+}
+
+export const CURRENT_MAP = resolveCurrentMap();
+
+export const CITADELLE_SECTOR = {
+  maxDist: 105,
+  basePrice: 750,
+  priceStep: 250,
+  zones: [
+    // Zone 0 : départ devant le Pavillon du Front Saint-Étienne
+    { name: 'Front Saint-Étienne', start: true, seed: { x: -120, z: -195 }, items: ['station', 'wall:m1911', 'wall:shotgun', 'wall:smg', 'perk:quickrevive', 'box', 'nvg'] },
+    // Zone 1 : aile ouest & Caserne
+    { name: 'Caserne Ouest', seed: { x: -115, z: -110 }, doorPrice: 750, items: ['station', 'wall:mp5', 'wall:arex', 'perk:staminup', 'box'] },
+    // Zone 2 : grande esplanade ouverte devant le Front Royal
+    { name: 'Esplanade du Front Royal', seed: { x: -30, z: -90 }, doorPrice: 750, items: ['station', 'wall:famas', 'wall:shotgun', 'perk:speedcola', 'perk:deadshot', 'box'] },
+    // Zone 3 : porte fortifiée & fossé du Front Royal
+    { name: 'Front Royal', seed: { x: 45, z: -15 }, doorPrice: 1000, items: ['station', 'wall:ak47', 'wall:p90', 'perk:doubletap', 'perk:bandolier', 'box', 'nvg'] },
+    // Zone 4 : Cour d'Honneur Nord (Cadets & Poudrière)
+    { name: "Cour d'Honneur Nord", seed: { x: 90, z: 45 }, doorPrice: 1250, items: ['station', 'wall:rifle', 'wall:scar', 'perk:juggernog', 'perk:mulekick', 'box'] },
+    // Zone 5 : Cour d'Honneur Sud (Grand Puits & Chapelle Saint-Étienne)
+    { name: "Cour d'Honneur Sud", seed: { x: 75, z: 105 }, doorPrice: 1250, items: ['station', 'wall:lmg', 'wall:saiga', 'perk:phdflopper', 'perk:electriccherry', 'box'] },
+    // Zone 6 : Front de Secours & Bastion du Roi
+    { name: 'Front de Secours', seed: { x: 135, z: 180 }, doorPrice: 1500, items: ['station', 'wall:m249', 'wall:svd', 'perk:stronghold', 'perk:widowswine', 'box', 'nvg'] },
+    // Zone 7 : Jardins & Bastion de la Reine
+    { name: 'Bastion de la Reine', seed: { x: 105, z: 210 }, doorPrice: 1500, items: ['station', 'wall:deagle', 'wall:barrett', 'wall:mg42', 'perk:dyingwish', 'perk:vultureaid', 'box'] },
+    // Zones 8 & 9 : Sous-sols voûtés de la Citadelle (y = -4.2 m)
+    { name: 'Casemates du Front Royal', pocket: 'basement', isolatedRnd: true, doorPrice: 1250, items: ['station', 'wall:crossbow', 'wall:m79', 'perk:tombstone', 'box', 'nvg'] },
+    { name: "Souterrains de l'Arsenal", pocket: 'basement', isolatedRnd: true, doorPrice: 1500, items: ['pap', 'station', 'wall:magnum', 'wall:sniper', 'perk:deathperception', 'box'] },
+  ],
+};
 
 export const STRASBOURG_SECTOR = {
   maxDist: 95,        // rayon d'une zone d'origine (m, en distance de marche) ; les zones `outer` n'ont pas de limite
@@ -76,8 +136,8 @@ export const STRASBOURG_SECTOR = {
 };
 
 export const CONFIG = {
-  map: CURRENT_MAP, // 'strasbourg' (Grande Île) : la seule carte
-  startHint: { x: 4.3, z: -35.7 },
+  map: CURRENT_MAP,
+  startHint: CURRENT_MAP === 'citadelle' ? { x: -120, z: -195 } : { x: 4.3, z: -35.7 },
 
   // Strasbourg facade grammar (archStyle.js classifies each building, architecture.js builds the style). Purely visual: collision, nav, zones and
   // items stay on the footprints, and the world `rnd` stream is replayed exactly (architecture.js legacyDraws), so nothing placed after the buildings moves.
@@ -105,7 +165,12 @@ export const CONFIG = {
     // dormers: maxPerRoof caps the triangles per roof; lit = share of glowing dormers; dormerDepth = how far the dormer body stands out of the slope (m)
     dormers: { maxPerRoof: 24, lit: 0.12, dormerDepth: 0.9, mansardW: 1.0 },
   },
-  spawnPoints: [
+  spawnPoints: CURRENT_MAP === 'citadelle' ? [
+    { x: -120.0, z: -195.0, yaw: -2.8, name: 'Parvis Front Saint-Étienne', zone: 'Front Saint-Étienne' },
+    { x: -30.0, z: -90.0, yaw: -2.5, name: 'Esplanade du Front Royal', zone: 'Esplanade du Front Royal' },
+    { x: 90.0, z: 45.0, yaw: 0, name: "Cour d'Honneur Nord", zone: "Cour d'Honneur Nord" },
+    { x: 75.0, z: 105.0, yaw: 0, name: "Cour d'Honneur Sud", zone: "Cour d'Honneur Sud" },
+  ] : [
     { x: -0.6, z: -30.9, yaw: 0, name: 'Place du Marché-Neuf', zone: 'Marché-Neuf' },
     { x: -195.0, z: -142.0, yaw: 1.57, name: 'Place Kléber', zone: 'Place Kléber' },
     { x: -22.0, z: 72.0, yaw: 0, name: 'Place Gutenberg', zone: 'Place Gutenberg' },
@@ -119,10 +184,17 @@ export const CONFIG = {
   gareSpawn: { name: 'Gare Centrale — Quai 1', zone: 'Quais', area: 'gare' },
   // Default start (v0.81.0, lobby option « Départ ») : 'intro' (the train ride into the station, src/intro.js), 'gare' (quai 1 directly) or
   // 'classic' (a random spot of the Grande Île). The player's last choice is remembered locally ; ?debug alone keeps the classic start.
-  start: 'intro',
-  cityHint: { x: -199, z: -145 },
+  start: CURRENT_MAP === 'citadelle' ? 'classic' : 'intro',
+  cityHint: CURRENT_MAP === 'citadelle' ? { x: 90, z: 45 } : { x: -199, z: -145 },
   breaches: 3,
-  sector: STRASBOURG_SECTOR,
+  sector: CURRENT_MAP === 'citadelle' ? CITADELLE_SECTOR : STRASBOURG_SECTOR,
+  citadelle: {
+    dataUrl: '/data/citadelle.json',
+    basementY: -4.2,
+    ceilY: -0.45,
+    stairWidth: 3.4,
+    rampartH: 7.5,
+  },
 
 
   player: {
@@ -320,10 +392,10 @@ export const CONFIG = {
   // stair, a central corridor, rooms and (top floor) a dead-end "last stand" room. Metres. Picked deterministically (no rnd): the best-fitting
   // building within pickRadius of the zone seed, at least minSpacing from the others. Footprint limits apply to the inset outline / oriented box.
   keyBuildings: {
-    perZone: 1, twoIn: ['Place Kléber', 'Place Gutenberg', 'Grandes Arcades', 'Petite France', "Grand'Rue", 'Ancienne Douane', 'Temple-Neuf'], // zones that get a second key building
+    perZone: 1, twoIn: ['Place Kléber', 'Place Gutenberg', 'Grandes Arcades', 'Petite France', "Grand'Rue", 'Ancienne Douane', 'Temple-Neuf', "Cour d'Honneur Nord", "Cour d'Honneur Sud"], // zones that get a second key building
     exclude: ['Intérieur de la Cathédrale'],  // zone names without key building (every `pocket` zone is skipped as well)
-    pickRadius: 70, minSpacing: 40,
-    minArea: 100, maxArea: 700, targetArea: 380, minWidth: 8.5, minLength: 15, minRect: 0.7, // area fit score peaks at targetArea
+    pickRadius: 70, minSpacing: CURRENT_MAP === 'citadelle' ? 32 : 40,
+    minArea: 100, maxArea: CURRENT_MAP === 'citadelle' ? 850 : 700, targetArea: 380, minWidth: 8.5, minLength: 15, minRect: 0.7, // area fit score peaks at targetArea
     maxUpper: 2, groundStorey: 4.2, storey: 3.25, ceiling: 3.0, // floor k is at groundStorey + storey * (k - 1); matches the facade storeys
     // Dog-leg stair: two lanes of `lane` m with a `divider` wall between them, a landing of `landing` m at the turn, flights of `run` m, an access
     // strip of `strip` m (floor level, in front of the flights). The corridor has the width of the shaft (2 x lane + divider).
@@ -362,7 +434,7 @@ export const CONFIG = {
   barrels: { perKeyBuilding: 2, r: 0.32, h: 0.95, radius: 5, damage: 1000, playerDamage: 40, chain: true, chainDelay: 0.25 },
   // Relief du terrain (v0.74.0, terrain.js). Mètres. undulation : amplitude de l'ondulation douce des rues et places (échelles wave1 / wave2 en m) ;
   // bank : profondeur des berges à l'eau (l'eau est posée à -bank) sur bankReach m ; parvis : surélévation de la place devant la cathédrale.
-  terrain: { enabled: true, undulation: 0.3, wave1: 90, wave2: 35, bank: 0.6, bankReach: 10, parvis: { x: 110, z: 36, h: 0.4, r: 22, edge: 12 }, groundEdge: 5 },
+  terrain: { enabled: CURRENT_MAP === 'strasbourg', undulation: 0.3, wave1: 90, wave2: 35, bank: 0.6, bankReach: 10, parvis: { x: 110, z: 36, h: 0.4, r: 22, edge: 12 }, groundEdge: 5 },
   // Cycle jour / nuit (v0.71.0 ; summit.js). Réglage du joueur : Options > « Cycle jour / nuit » (auto, toujours nuit, toujours jour).
   // En auto la nuit (ciel k sous nightBelowK) les zombies ont nightZombieHealth x de vie à leur apparition. L'Aube de la finale reprend la main sur le ciel ;
   // ensuite la Nuit éternelle fige la nuit.
@@ -507,7 +579,7 @@ export const CONFIG = {
   // pendant `duration` s (le PHD Flopper ne protège pas) ; appelle `summon.count` pestiférés ; à sa mort explose (rayon `explosion.radius`,
   // `explosion.damage` dégâts, le PHD Flopper protège). Récompense : Max Munitions et `reward.points` points par joueur.
   tanner: {
-    zones: ['Petite France', 'Saint-Pierre-le-Vieux'], fromRound: 15, every: 5,
+    zones: ['Petite France', 'Saint-Pierre-le-Vieux', 'Bastion de la Reine', "Cour d'Honneur Sud"], fromRound: 15, every: 5,
     healthMult: 30, perPlayer: 0.5, speed: 2.0, damage: 30,
     vomit: { tel: 0.8, range: 8, angle: 32, initial: 20, dps: 5, duration: 4, tick: 0.5, cooldown: 8 },
     summon: { count: 3, cooldown: 20, healthMult: 1.6 },
@@ -866,7 +938,7 @@ export const CONFIG = {
   // The train abscissa s(τ) is a pure function of the intro clock τ (s) : the speed profile below is integrated exactly (linear speed between
   // the keys) and the stop lands on the parked position (CONFIG.train.park). The host owns τ (tn_sync twice a second) ; clients follow.
   intro: {
-    enabled: true,
+    enabled: CURRENT_MAP === 'strasbourg',
     // [τ s, speed m/s] : 144 km/h along the approach (0..32 s), braking past red signals for derailed wreck (32..42 s),
     // 15 km/h during window siege (42..84 s), accelerating to 58 km/h during roof/gangway assault (84..116 s), stop at Gare Quai 1 at 135 s (2 min 15 s, ~2.27 km)
     profile: [[0, 40.0], [32, 40.0], [42, 4.2], [84, 4.2], [96, 16.0], [116, 16.0], [135, 0]],

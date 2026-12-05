@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { warmUpload } from './gpuOnly.js';
 import { shareProgramFlags } from './programShare.js';
-import { CONFIG, papAmmoMult } from './config.js';
+import { CONFIG, MAPS, CURRENT_MAP, papAmmoMult } from './config.js';
 import { buildRealWorld } from './realworld.js';
+import { buildCitadelleWorld } from './citadelle/index.js';
 import { Player } from './player.js';
 import { makeGrenadeModel } from './fpHands.js';
 import { Zombie, zombieTextures } from './zombie.js';
@@ -120,7 +121,7 @@ window.addEventListener('resize', () => {
 fx.init(scene);
 const hud = new Hud();
 const sfx = new Sfx();
-const world = await buildRealWorld(scene, renderer);
+const world = CURRENT_MAP === 'citadelle' ? await buildCitadelleWorld(scene, renderer) : await buildRealWorld(scene, renderer);
 installShadowProxies(renderer, () => world.localArea);
 detailCull.camera = camera; // (detailCull.js) frustum test of the merged city tiles
 
@@ -872,7 +873,7 @@ const game = {
     const p = this.player.pos;
     for (const m of world.machines) {
       if (m.type === 'box' && (!m.active || this.boxMove)) continue; // une seule boîte, et pas pendant son déplacement
-      if (Math.hypot(p.x - m.pos.x, p.z - m.pos.z) < 2.6) return m;
+      if (Math.abs(p.y - (m.pos.y || 0)) <= 2.4 && Math.hypot(p.x - m.pos.x, p.z - m.pos.z) < 2.6) return m;
     }
     return null;
   },
@@ -1221,7 +1222,7 @@ const game = {
   nearStation() {
     const p = this.player.pos;
     for (const s of world.stations || (world.stationPos ? [world.stationPos] : [])) {
-      if (s && Math.hypot(p.x - s.x, p.z - s.z) < 3.2) return true;
+      if (s && Math.abs(p.y - (s.y || 0)) <= 2.4 && Math.hypot(p.x - s.x, p.z - s.z) < 3.2) return true;
     }
     return false;
   },
@@ -1234,6 +1235,7 @@ const game = {
     for (const d of world.doors) {
       if (d.open) continue;
       for (const pt of d.points.length ? d.points : d.hit || []) {
+        if (pt.y != null && Math.abs(p.y - pt.y) > 2.4) continue;
         const dist = Math.hypot(p.x - pt.x, p.z - pt.z);
         if (dist < bestD) { bestD = dist; best = d; }
       }
@@ -1284,7 +1286,7 @@ const game = {
     if (!world.wallWeapons) return null;
     const p = this.player.pos;
     for (const ww of world.wallWeapons) {
-      if (Math.hypot(p.x - ww.pos.x, p.z - ww.pos.z) < 2.8) return ww;
+      if (Math.abs(p.y - (ww.pos.y || 0)) <= 2.4 && Math.hypot(p.x - ww.pos.x, p.z - ww.pos.z) < 2.8) return ww;
     }
     return null;
   },
@@ -1376,14 +1378,14 @@ const game = {
     const pp = this.spawnTarget(pool).pos;
     if (world.pickWindow) {
       if (Math.random() < 0.65) {
-        const w = world.pickWindow(pp.x, pp.z, 12, 48, this.time);
+        const w = world.pickWindow(pp.x, pp.z, 12, 48, this.time, false, pp.y);
         if (w) { w.busyUntil = this.time + 4; return w; }
       }
-      let g = world.pickGround(pp.x, pp.z, 16, 40);
+      let g = world.pickGround(pp.x, pp.z, 16, 40, false, pp.y);
       if (g) return { type: 'ground', pos: g };
-      const w = world.pickWindow(pp.x, pp.z, 10, 60, this.time, true);
+      const w = world.pickWindow(pp.x, pp.z, 10, 60, this.time, true, pp.y);
       if (w) { w.busyUntil = this.time + 4; return w; }
-      g = world.pickGround(pp.x, pp.z, 14, 50, true);
+      g = world.pickGround(pp.x, pp.z, 14, 50, true, pp.y);
       if (g) return { type: 'ground', pos: g };
 
       // Secours : case dégagée dans la zone ouverte la plus PROCHE du joueur (et non l'index 0 !)
@@ -1392,12 +1394,12 @@ const game = {
         for (let zi = 0; zi < world.zoneCenters.length; zi++) {
           if (world.isZoneOpen?.(zi) && world.zoneCenters[zi]) {
             const zc = world.zoneCenters[zi];
-            sortedZones.push({ zi, zc, dist: Math.hypot(zc[0] - pp.x, zc[1] - pp.z) });
+            sortedZones.push({ zi, zc, dist: Math.hypot((zc.x ?? zc[0]) - pp.x, (zc.z ?? zc[1]) - pp.z) });
           }
         }
         sortedZones.sort((a, b) => a.dist - b.dist);
         for (const sz of sortedZones) {
-          const zg = world.pickGround(sz.zc[0], sz.zc[1], 1, 24);
+          const zg = world.pickGround(sz.zc.x ?? sz.zc[0], sz.zc.z ?? sz.zc[1], 1, 24, false, pp.y);
           if (zg) return { type: 'ground', pos: zg };
         }
       }
@@ -1431,12 +1433,12 @@ const game = {
     const Zc = CONFIG.zombie;
     // chevalier de fer : dans la zone de l'Homme de Fer, à partir de la manche fromRound, `chance` de chance, maxAlive en vie
     // au plus. L'hôte tire au sort (z_spawn porte kind) ; le zombie n'est ni coureur ni rampant.
-    const IK = Zc.ironKnight, sx0 = spawn.type === 'window' ? spawn.outside.x : spawn.pos.x, sz0 = spawn.type === 'window' ? spawn.outside.z : spawn.pos.z;
-    const knight = !!IK && this.round >= IK.fromRound && !!world.zoneOf && world.zoneNames[world.zoneOf(sx0, sz0)] === IK.zone
+    const IK = Zc.ironKnight, sx0 = spawn.type === 'window' ? spawn.outside.x : spawn.pos.x, sz0 = spawn.type === 'window' ? spawn.outside.z : spawn.pos.z, sy0 = spawn.type === 'window' ? (spawn.outside.y || 0) : (spawn.pos.y || 0);
+    const knight = !!IK && this.round >= IK.fromRound && !!world.zoneOf && world.zoneNames[world.zoneOf(sx0, sz0, sy0)] === IK.zone
       && this.zombies.filter((q) => q.ironKnight && !q.dead).length < IK.maxAlive && Math.random() < IK.chance;
     // pestiféré (variante 'bloat') : zones, manche, chance et plafond de CONFIG.zombie.pestilent ; l'hôte tire (z_spawn porte kind)
     const PE = Zc.pestilent;
-    const pest = !knight && !!PE && this.round >= PE.fromRound && !!world.zoneOf && PE.zones.includes(world.zoneNames[world.zoneOf(sx0, sz0)])
+    const pest = !knight && !!PE && this.round >= PE.fromRound && !!world.zoneOf && PE.zones.includes(world.zoneNames[world.zoneOf(sx0, sz0, sy0)])
       && this.zombies.filter((q) => q.pestilent && !q.dead).length < PE.maxAlive && Math.random() < PE.chance;
     let speed = this.zombieSpeed * (0.85 + Math.random() * 0.3);
     if (!knight && !pest && this.round >= Zc.runnerRound && Math.random() < Zc.runnerChance) speed *= Zc.runnerMult; // coureur
@@ -1453,7 +1455,7 @@ const game = {
     const hp = Math.round((knight ? this.zombieHealth * IK.healthMult : pest ? this.zombieHealth * PE.healthMult : this.zombieHealth) * nm);
     const kind = knight ? 'armored' : pest ? 'bloat' : null;
     const z = new Zombie(scene, spawn, hp, speed, onEvent, null, { crawler: crawl, kind });
-    z.region = world.regionAt?.(sx0, sz0) || 0; // station zombies walk on the station's own grid (v0.79.0)
+    z.region = world.regionAt?.(sx0, sz0, sy0) || 0; // station / basement zombies walk on their region's grid
     if (knight) z.ironKnight = true;
     if (pest) z.pestilent = true;
     this.zombies.push(z);
@@ -1470,6 +1472,7 @@ const game = {
         wi,
         x: sx,
         z: sz,
+        ...(sy0 ? { y: sy0 } : null),
         hp: z.health,
         spd: speed, // avant les réductions de vitesse de la variante et du rampant : le client les réapplique dans makeKind / makeCrawler
         crawl: crawl ? 1 : 0,
@@ -1941,7 +1944,7 @@ const game = {
     hud.setNades(p.grenades);
     hud.setPerks(p.perks, CONFIG.perks);
     this.updateTeamMarks();
-    if (world.zoneOf) hud.setZone(world.zoneNames[world.zoneOf(p.pos.x, p.pos.z)]);
+    if (world.zoneOf) hud.setZone(world.zoneNames[world.zoneOf(p.pos.x, p.pos.z, p.pos.y)]);
     hud.drawMap(world, p, [...this.remotes.values()], this.isMultiplayer ? slotColor(this.mySlot) : '#66ff99');
     hud.setAmmo(curW.ammo, curW.reserve, curW.reloading, curCfg.gl ? curW.gl : undefined);
     hud.setPoints(this.points);
@@ -2016,7 +2019,7 @@ const game = {
       this.barActive = true;
       promptText = this.barricades.capReached() ? `${game.binds.tag('interact')} Maintenir : réparer la barricade — Plafond de réparation atteint` : `${game.binds.tag('interact')} Maintenir : réparer la barricade (+${CONFIG.barricades.repair.points})`;
     } else if (this.nearDoor()) {
-      const d = this.nearDoor(), here = world.zoneOf(this.player.pos.x, this.player.pos.z);
+      const d = this.nearDoor(), here = world.zoneOf(this.player.pos.x, this.player.pos.z, this.player.pos.y);
       const to = here === d.a ? d.b : here === d.b ? d.a : d.toZone; // la zone de l'autre côté de la barrière
       promptText = d.interior ? `${game.binds.tag('interact')} Porte de l'escalier — ${this.freeDoors ? 'gratuit' : `${d.price} pts`}` : `${game.binds.tag('interact')} Ouvrir la porte vers ${world.zoneNames[to]} (${this.freeDoors ? 'gratuit' : `${d.price} pts`})`;
     }
@@ -2058,11 +2061,43 @@ installBarrels(game, { scene, world, sfx }); // explosive barrels next to them (
 installTransfer(game, { world, hud, sfx, scene }); // tram Gare Centrale <-> Homme de Fer (v0.79.0)
 installBridge(game, { world, hud, sfx }); // gate + bridge to the Krutenau district (district/bridge.js)
 installTiles(game, { world, scene, camera }); // world tiles outside the island core, streamed around the local camera (step B, tiles.js)
-const START_LABELS = {
-  intro: 'TGV inOui 9572 — arrivée en gare (intro)',
-  gare: 'Gare Centrale (quai 1)',
-  island: 'Grande Île — lieu aléatoire',
-};
+const START_LABELS = CURRENT_MAP === 'citadelle'
+  ? { island: 'Citadelle Vauban — Front Saint-Étienne' }
+  : {
+      intro: 'TGV inOui 9572 — arrivée en gare (intro)',
+      gare: 'Gare Centrale (quai 1)',
+      island: 'Grande Île — lieu aléatoire',
+    };
+{ // Sélecteur de carte sur l'écran d'accueil + présentation adaptée à la map active
+  const mapBtns = [...document.querySelectorAll('#mapPicks .map-pick')];
+  for (const b of mapBtns) {
+    const id = b.dataset.map;
+    b.classList.toggle('sel', id === CURRENT_MAP);
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!MAPS[id] || id === CURRENT_MAP) return;
+      try { localStorage.setItem('zombie_map', id); } catch {}
+      const u = new URL(location.href);
+      u.searchParams.set('map', id);
+      location.href = u.toString();
+    });
+  }
+  if (CURRENT_MAP === 'citadelle') {
+    const eb = document.getElementById('heroEyebrow');
+    if (eb) eb.innerHTML = '<i class="hero-dot"></i> BESANÇON · CITADELLE VAUBAN &amp; SOUS-SOLS';
+    const sub = document.getElementById('heroSub');
+    if (sub) sub.textContent = "Survivez dans la forteresse Vauban de Besançon : remparts, bâtiments fortifiés multi-étages, casemates souterraines et Pack-a-Punch.";
+    const st = document.getElementById('scTitle');
+    if (st) st.textContent = 'OPÉRATION CITADELLE';
+    const sg = document.getElementById('scGrid');
+    if (sg) sg.innerHTML = `
+      <div class="sc-item"><div class="sc-ico">🏰</div><div><b>Forteresse Vauban réelle</b><span>Front Saint-Étienne, Front Royal, Cour d'Honneur et Bastions d'après OpenStreetMap &amp; IGN.</span></div></div>
+      <div class="sc-item"><div class="sc-ico">🕳</div><div><b>Sous-sols voûtés &amp; Pack-a-Punch</b><span>Descendez dans les casemates et les souterrains de l'Arsenal (-4,2 m) pour améliorer vos armes.</span></div></div>
+      <div class="sc-item"><div class="sc-ico">🪜</div><div><b>Bâtiments Fortifiés &amp; Barricades</b><span>Étages praticables avec escaliers, fenêtres barricadées, caisses de munitions et barils explosifs.</span></div></div>
+      <div class="sc-item"><div class="sc-ico">⚡</div><div><b>Rythme Nerveux · 10 Zones</b><span>Progression rapide avec 23 armes, atelier [T], boîte mystère et les 16 atouts.</span></div></div>
+    `;
+  }
+}
 let portraitUrls = [];
 let previewCharIdx = game.charPref;
 let charCards = [];
@@ -2179,9 +2214,15 @@ game.refreshCharacters = () => {
   renderCharDetail(previewCharIdx);
   syncTitleLoadout();
 };
-{ // menu : « Départ » (train intro / Gare Centrale / Grande Île au hasard), remembered locally ; default CONFIG.start (v0.81.0)
+{ // menu : « Départ » (train intro / Gare Centrale / Grande Île ou Citadelle), remembered locally ; default CONFIG.start (v0.81.0)
   const sel = document.getElementById('startArea'), qs = new URLSearchParams(location.search);
   const pickBtns = [...document.querySelectorAll('#spawnPicks .spawn-pick')];
+  if (CURRENT_MAP === 'citadelle') {
+    for (const b of pickBtns) {
+      if (b.dataset.spawn === 'island') b.innerHTML = '<b>🏰 Front Saint-Étienne</b><small>Parvis d\'entrée de la Citadelle</small>';
+      else b.style.display = 'none';
+    }
+  }
   const ok = (v) => (v === 'intro' ? !!game.introAvailable : v === 'gare' ? !!world.gare : v === 'island');
   let v = localStorage.getItem('zombie_start') || (CONFIG.start === 'classic' ? 'island' : CONFIG.start);
   if (qs.has('debug')) v = qs.has('intro') ? 'intro' : qs.has('gare') ? 'gare' : 'island'; // ?debug alone : the classic start (test harness)
@@ -2191,14 +2232,14 @@ game.refreshCharacters = () => {
     if (sel) sel.value = game.startArea;
     for (const b of pickBtns) {
       const val = b.dataset.spawn;
-      b.disabled = !world.gare || !ok(val);
+      b.disabled = !ok(val);
       b.classList.toggle('sel', val === game.startArea);
     }
     syncTitleLoadout();
   };
   if (sel) {
     for (const o of sel.options) o.disabled = !ok(o.value);
-    sel.disabled = !world.gare;
+    sel.disabled = !world.gare && CURRENT_MAP === 'strasbourg';
     sel.addEventListener('change', () => {
       game.startArea = sel.value;
       game.activeSpawn = null;
@@ -2975,6 +3016,16 @@ async function joinRoom(rawCode, retries = 0) {
     });
 
     net.on('joined', (m) => {
+      if (m.map && MAPS[m.map] && m.map !== CURRENT_MAP) {
+        try { localStorage.setItem('zombie_map', m.map); } catch {}
+        try { net.send({ t: 'leave' }); } catch {}
+        net.close();
+        const u = new URL(location.href);
+        u.searchParams.set('map', m.map);
+        u.searchParams.set('join', m.code);
+        location.href = u.toString();
+        return;
+      }
       net.id = m.id;
       game.mySlot = m.slot || 0;
       game.player.setCharacter(charOf(game.mySlot));

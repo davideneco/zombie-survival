@@ -187,14 +187,15 @@ export class Zombie {
       this.spawnType = 'ground';
       this.total = GND_DELAY + GND_RISE;
       this.pos.copy(spawn.pos);
-      this.pos.y = -2;
+      const baseY = (spawn.pos.y || 0) + terrainY(spawn.pos.x, spawn.pos.z);
+      this.pos.y = baseY - 2;
       this.yaw = Math.random() * Math.PI * 2;
       this.group.visible = false;
       this.mound = new THREE.Mesh(
         new THREE.SphereGeometry(0.75, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2),
         new THREE.MeshStandardMaterial({ color: 0x3a2e23, roughness: 1 })
       );
-      this.mound.position.set(spawn.pos.x, terrainY(spawn.pos.x, spawn.pos.z), spawn.pos.z);
+      this.mound.position.set(spawn.pos.x, baseY, spawn.pos.z);
       this.mound.scale.set(0.2, 0.05, 0.2);
       this.mound.receiveShadow = true;
       this.scene.add(this.mound);
@@ -452,33 +453,34 @@ export class Zombie {
 
     // ---- sol ----
     const m = this.mound;
+    const baseY = (sp.pos.y || 0) + terrainY(sp.pos.x, sp.pos.z);
     if (e < GND_DELAY) {
       this.group.visible = false;
       const k = e / GND_DELAY;
       m.scale.set(0.3 + k * 0.8, 0.05 + k * 0.32, 0.3 + k * 0.8);
       m.position.x = sp.pos.x + Math.sin(e * 55) * 0.03 * k;
       if (!this._rumbled) { this._rumbled = true; this.onEvent('rumble', this); }
-      if (Math.random() < dt * 14) fx.dirt(sp.pos.x, 0.25, sp.pos.z, 3);
+      if (Math.random() < dt * 14) fx.dirt(sp.pos.x, baseY + 0.25, sp.pos.z, 3);
       return;
     }
     if (!this._emerged) {
       this._emerged = true;
       this.group.visible = true;
-      fx.dirt(sp.pos.x, 0.3, sp.pos.z, 26);
+      fx.dirt(sp.pos.x, baseY + 0.3, sp.pos.z, 26);
       this.onEvent('emerge', this);
     }
     const t = Math.min(1, (e - GND_DELAY) / GND_RISE);
     const ease = 1 - Math.pow(1 - t, 2.2);
     this.pos.x = sp.pos.x; this.pos.z = sp.pos.z;
-    this.pos.y = terrainY(this.pos.x, this.pos.z) - 1.95 + 1.95 * ease;
+    this.pos.y = baseY - 1.95 + 1.95 * ease;
     this.group.rotation.set(0.35 * (1 - t), this.yaw, 0);
-    if (t < 0.9 && Math.random() < dt * 10) fx.dirt(sp.pos.x, 0.1, sp.pos.z, 2);
+    if (t < 0.9 && Math.random() < dt * 10) fx.dirt(sp.pos.x, baseY + 0.1, sp.pos.z, 2);
     m.scale.set(1.1 + t * 0.2, 0.37 * (1 - t * 0.6), 1.1 + t * 0.2);
     this.walkT += dt * 1.6;
     // les bras sortent en premier, tendus vers le haut puis vers l'avant
     if (this.crawler) this._poseCrawl(this.walkT, false);
     else this._pose(this.walkT, 0.15, 1.7 - t * 0.7, 0.2 + 0.25 * (1 - t), 0.3 - t * 0.1);
-    if (this.spawnT <= 0) { this.pos.y = terrainY(this.pos.x, this.pos.z); this.group.rotation.x = 0; }
+    if (this.spawnT <= 0) { this.pos.y = baseY; this.group.rotation.x = 0; }
   }
 
   _updateMound(dt) {

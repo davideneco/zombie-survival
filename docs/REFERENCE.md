@@ -1,6 +1,6 @@
 # Zombie Survival — fiche de référence
 
-Version du jeu : **v0.112.0** (package 0.112.0). Générée automatiquement par `node tools/make-docs.mjs` à partir de `src/config.js` et du jeu.
+Version du jeu : **v0.113.0** (package 0.113.0). Générée automatiquement par `node tools/make-docs.mjs` à partir de `src/config.js` et du jeu.
 Carte annotée : [carte.png](carte.png). Armes de profil : [armes.png](armes.png). Les mêmes tableaux en tableur : dossier [csv/](csv/).
 
 Pour demander une modification, citez la ligne (ex. « Mitrailleuse RPK : chargeur 100 », « Mastodonte à 3000 pts », « porte P3 à 500 pts », « mettre la boîte mystère dans la zone Temple-Neuf »).
@@ -616,7 +616,7 @@ Prix d'une porte : le plus cher des deux prix de zone (colonne « Prix de la por
 
 | Réglage | Valeur | Remarque |
 |---|---|---|
-| Apparition | manches 15, 20, 25… (toutes les 5) | si l'une des zones Petite France / Saint-Pierre-le-Vieux est ouverte |
+| Apparition | manches 15, 20, 25… (toutes les 5) | si l'une des zones Petite France / Saint-Pierre-le-Vieux / Bastion de la Reine / Cour d'Honneur Sud est ouverte |
 | Santé | 30 x la santé d'un zombie de la manche (18060 à la manche 15) | +50 % par joueur en plus |
 | Vitesse / coup | 2 m/s / 30 |  |
 | Vomi | cône de 8 m (demi-angle 32°), annoncé 0,8 s : 20 dégâts puis 5/s pendant 4 s | le PHD Flopper ne protège pas ; recharge 8 s |
