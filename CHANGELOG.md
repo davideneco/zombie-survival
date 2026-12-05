@@ -2,6 +2,11 @@
 
 Chaque changement est poussé sur `main` (déploiement Render) avec un nouveau numéro de version et sa description ici.
 
+## v0.118.1 (2026-12-05)
+- **Retour exclusif sur Strasbourg** : retrait de l'accès en jeu à la carte Besançon / Citadelle (masquage du sélecteur de carte sur l'écran d'accueil et de la fiche Besançon dans le profil, verrouillage de `resolveCurrentMap()` sur `strasbourg` avec réinitialisation automatique d'un éventuel `localStorage.zombie_map`, et blocage des bascules via URL `?map=citadelle` ou salon multijoueur).
+- **Conservation complète dans le dépôt GitHub** : tous les fichiers de Besançon / Citadelle (`src/citadelle/*`, `public/data/citadelle.json`, `tools/fetch-citadelle.mjs`, `CITADELLE_SECTOR` dans `src/config.js`) ainsi que les stats historiques de compte sont conservés intacts dans le dépôt pour une éventuelle réactivation ultérieure.
+- Vérifié : build de production (`npx vite build`), démarrage headless sur `/?map=citadelle&debug` avec `localStorage.zombie_map = 'citadelle'` confirmant la redirection immédiate sur `GRANDE ÎLE — STRASBOURG` (`34` zones, `234` draw calls, `mapPicksHidden: true`, `0` bouton Besançon, `0` erreur console/WebGL) et inspection visuelle de la capture d'écran. / Non vérifié : session multijoueur en direct sur le relais Render et partie complète jusqu'au boss final.
+
 ## v0.118.0 (2026-12-05)
 - **Toute la Boucle de Besançon délimitée par le Doubs et ses 7 ponts** : la carte couvre désormais l'intégralité de la boucle historique (`1,57 km²`, `18 zones` jouables, `4 188` bâtiments dont `4 074` calibrés IGN BD TOPO), naturellement bordée par **le Doubs**, le **Bassin de la Gare d'Eau**, des **parapets de quai en pierre de Besançon** (`1,15 m`, tirs possibles par-dessus) et **7 ponts franchissables jusqu'à leur barrage militaire de quarantaine** (`Pont Battant`, `Pont Robert-Schwint`, `Pont de la République`, `Pont de Bregille`, `Pont de Chardonnet`, `Pont Canot` et `Pont Charles-de-Gaulle`).
 - **4 nouveaux secteurs dans la Boucle (18 zones au total)** : `Grande Rue & Place du 8-Septembre`, `Beaux-Arts & Pont Battant` (fontaine de la Place de la Révolution), `Quai Veil-Picard & Pont Canot`, et `Parc de la Gare d'Eau & Chamars` (kiosque et troisième Pack-a-Punch), avec carte tactique `[M]` complète mettant en évidence le Doubs et les 7 ponts.

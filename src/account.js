@@ -928,22 +928,14 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
       </div>
 
       <div class="acc-section">
-        <div class="acc-sec-title">🗺 RECORDS PAR CARTE</div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <div class="acc-sec-title">🗺 RECORDS — STRASBOURG</div>
+        <div style="display:grid;grid-template-columns:1fr;gap:10px">
           <div class="acc-stat" style="text-align:left;padding:10px 12px">
             <span style="color:#ffd24a;font-weight:bold">⛪ STRASBOURG — GRANDE ÎLE</span>
             <div style="margin-top:6px;font-size:12px;color:#e2e8f0;display:flex;justify-content:space-between">
               <span>Manche max : <b>${ms.strasbourg.bestRound}</b></span>
               <span>Élim. : <b>${ms.strasbourg.kills.toLocaleString('fr-FR')}</b></span>
               <span>Victoires : <b style="color:#4ade80">${ms.strasbourg.victories}</b></span>
-            </div>
-          </div>
-          <div class="acc-stat" style="text-align:left;padding:10px 12px;border-color:rgba(34,211,238,0.35)">
-            <span style="color:#67e8f9;font-weight:bold">🏰 BESANÇON — CITADELLE VAUBAN</span>
-            <div style="margin-top:6px;font-size:12px;color:#e2e8f0;display:flex;justify-content:space-between">
-              <span>Manche max : <b>${ms.citadelle.bestRound}</b></span>
-              <span>Élim. : <b>${ms.citadelle.kills.toLocaleString('fr-FR')}</b></span>
-              <span>Parties : <b>${ms.citadelle.games}</b></span>
             </div>
           </div>
         </div>

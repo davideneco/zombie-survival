@@ -2078,7 +2078,7 @@ const START_LABELS = CURRENT_MAP === 'citadelle'
     b.classList.toggle('sel', id === CURRENT_MAP);
     b.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (!MAPS[id] || id === CURRENT_MAP) return;
+      if (!MAPS[id] || MAPS[id].hidden || id === CURRENT_MAP) return;
       try { localStorage.setItem('zombie_map', id); } catch {}
       const u = new URL(location.href);
       u.searchParams.set('map', id);
@@ -3019,7 +3019,7 @@ async function joinRoom(rawCode, retries = 0) {
     });
 
     net.on('joined', (m) => {
-      if (m.map && MAPS[m.map] && m.map !== CURRENT_MAP) {
+      if (m.map && MAPS[m.map] && !MAPS[m.map].hidden && m.map !== CURRENT_MAP) {
         try { localStorage.setItem('zombie_map', m.map); } catch {}
         try { net.send({ t: 'leave' }); } catch {}
         net.close();

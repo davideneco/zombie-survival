@@ -22,6 +22,7 @@ export const MAPS = {
   },
   citadelle: {
     id: 'citadelle',
+    hidden: true,
     name: 'Besançon — Citadelle & La Boucle',
     short: 'Citadelle & La Boucle',
     badge: 'BOUCLE COMPLÈTE',
@@ -31,16 +32,9 @@ export const MAPS = {
 
 function resolveCurrentMap() {
   try {
-    if (typeof location !== 'undefined') {
-      const m = new URLSearchParams(location.search).get('map');
-      if (m && MAPS[m]) {
-        try { localStorage.setItem('zombie_map', m); } catch {}
-        return m;
-      }
-    }
     if (typeof localStorage !== 'undefined') {
       const saved = localStorage.getItem('zombie_map');
-      if (saved && MAPS[saved]) return saved;
+      if (saved && saved !== 'strasbourg') localStorage.setItem('zombie_map', 'strasbourg');
     }
   } catch {}
   return 'strasbourg';
