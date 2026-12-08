@@ -3,6 +3,9 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { cloneWeapon, pulseWeapon, weaponKit } from './weaponDisplay.js';
 import { flashMaterial } from './fx.js';
 import { CONFIG } from './config.js';
+import { preloadCharacterModels, hasCharacterModel, instantiateCharacterRig } from './characterModel.js';
+
+export { preloadCharacterModels };
 
 // =====================================================================
 //  Les personnages jouables : quatre survivants au physique, aux vêtements et à l'équipement distincts.
@@ -387,6 +390,14 @@ export class Avatar {
     this.walk = 0; this.kick = 0; this.sway = 0;
     this.pole = [new THREE.Vector3(-0.5, -1, 0.15), new THREE.Vector3(0.5, -1, 0.15)];
     mergeStatic(this.root); // ~90 maillages -> ~32 : peu d'appels de dessin par coéquipier
+    if (hasCharacterModel(ch.id)) {
+      const rig = instantiateCharacterRig(ch.id);
+      if (rig) {
+        this._glbRig = rig;
+        this.body.traverse((o) => { if (o.isMesh) o.visible = false; });
+        this.root.add(rig.root);
+      }
+    }
     // Lunettes de vision nocturne tactiques (visibles quand le joueur active les NVG en multijoueur)
     this.nvgG = this.buildNvgGear();
     this.nvgG.visible = false;
@@ -698,6 +709,7 @@ export class Avatar {
           this.solveArm(a, new THREE.Vector3(a.side * 0.28, -0.52, -0.10 + sw));
         }
       }
+      this._glbRig?.sync(this);
       return;
     }
     this.weapon.visible = true;
@@ -736,6 +748,7 @@ export class Avatar {
     if (s.fire) this.kick = 1;
     this.flash.visible = !this.silenced && this.kick > 0.6;
     if (this.flash.visible) this.flash.rotation.z = Math.random() * 3;
+    this._glbRig?.sync(this);
   }
 
   dispose() { this.root.parent?.remove(this.root); } // géométries et matériaux sont partagés : rien à libérer
@@ -772,15 +785,19 @@ export function renderPortraits(size = 220) {
   r.setSize(size, size * 1.25, false);
   r.setPixelRatio(1);
   r.outputColorSpace = THREE.SRGBColorSpace;
+  r.toneMapping = THREE.ACESFilmicToneMapping;
+  r.toneMappingExposure = 1.05;
   const scene = new THREE.Scene();
-  scene.add(new THREE.HemisphereLight(0xdde8ff, 0x4a3a2a, 1.4));
-  const key = new THREE.DirectionalLight(0xfff0d8, 2.6); key.position.set(-2, 3, -3); scene.add(key);
-  const rim = new THREE.DirectionalLight(0x88aaff, 1.4); rim.position.set(3, 2, 3); scene.add(rim);
+  scene.add(new THREE.HemisphereLight(0xdde8ff, 0x4a3a2a, 1.35));
+  const key = new THREE.DirectionalLight(0xfff0d8, 2.2); key.position.set(-2, 3, -3); scene.add(key);
+  const rim = new THREE.DirectionalLight(0x88aaff, 1.2); rim.position.set(3, 2, 3); scene.add(rim);
   const cam = new THREE.PerspectiveCamera(31, 1 / 1.25, 0.1, 20);
-  cam.position.set(-1.5, 1.25, -4.1); cam.lookAt(0, 0.93, 0);
   for (const ch of CHARACTERS) {
+    const hY = ch.duck ? 0.74 : 0.92;
+    cam.position.set(-1.15, hY + 0.25, ch.duck ? -3.35 : -3.85);
+    cam.lookAt(0, hY, 0);
     const av = new Avatar(ch);
-    av.root.rotation.y = -0.25;
+    av.root.rotation.y = -0.18;
     av.setWeapon('rifle');
     av.update({ dt: 0.016, speed: 0, fwd: 0, pitch: 0.05 });
     scene.add(av.root);

@@ -5,6 +5,9 @@ import { terrainY } from './terrain.js';
 import { morionGeometry, cuirassGeometry, pauldronGeometry } from './ironArmor.js';
 import { reflective } from './envmap.js';
 import { skinAssets, skinTextures, zombieMaterial, setCell, zombieGeometries, CELLS, hashId } from './zombieSkin.js';
+import { preloadZombieModel, hasZombieModel, instantiateZombieRig } from './zombieModel.js';
+
+export { preloadZombieModel };
 
 // =====================================================================
 //  Zombie : modèle articulé (hanches, genoux, épaules, coudes, mâchoire),
@@ -95,11 +98,13 @@ export class Zombie {
     this.mats = [this.skinMat, this.shirtMat, this.pantsMat, this.faceMat];
 
     this.meshes = []; // cibles du raycast (hitbox invisibles)
-    const mesh = (geo, mat, parent, x, y, z, shadow = false) => {
+    const bodyMeshes = [];
+    const mesh = (geo, mat, parent, x, y, z, shadow = false, visual = true) => {
       const m = new THREE.Mesh(geo, mat);
       m.position.set(x, y, z);
       m.castShadow = shadow;
       parent.add(m);
+      if (visual) bodyMeshes.push(m);
       return m;
     };
 
@@ -124,7 +129,7 @@ export class Zombie {
     mesh(G.jaw, this.faceMat, this.jaw, 0, 0, 0);
     this.eyes = [];
     for (const sx of [-1, 1]) this.eyes.push(mesh(G.eye, A.eyeMat, this.headGroup, sx * 0.043, 0.051, 0.088));
-    const hitHead = mesh(G.hitHead, A.hitMat, this.headGroup, 0, 0.04, 0.02);
+    const hitHead = mesh(G.hitHead, A.hitMat, this.headGroup, 0, 0.04, 0.02, false, false);
     hitHead.userData = { zombie: this, head: true };
     this.meshes.push(hitHead);
 
@@ -149,10 +154,26 @@ export class Zombie {
     }
 
     // Hitbox du corps
-    const hitBody = mesh(G.hitBody, A.hitMat, this.group, 0, 0.82, 0);
+    const hitBody = mesh(G.hitBody, A.hitMat, this.group, 0, 0.82, 0, false, false);
     hitBody.userData = { zombie: this, head: false };
     this.meshes.push(hitBody);
     this.hitBody = hitBody;
+
+    // Modèle 3D externe (.glb) si préchargé : remplace les maillages procéduraux tout en gardant les hitboxes et les proxies d'animation
+    if (hasZombieModel() && !opts.kind) {
+      const rig = instantiateZombieRig();
+      if (rig && (!opts.crawler || rig.hasBones)) {
+        this._glbRig = rig;
+        this.group.add(rig.root);
+        for (const m of bodyMeshes) m.visible = false;
+        if (rig.mats.length) {
+          for (const pm of this.mats) pm.dispose();
+          this.mats = rig.mats;
+        }
+      } else if (rig) {
+        rig.dispose();
+      }
+    }
 
     // ---- Apparition ----
     this.scene = scene;
@@ -282,6 +303,7 @@ export class Zombie {
     if (this.crawler) return;
     this.crawler = true;
     for (const l of this.legs) l.hip.visible = false;
+    this._glbRig?.setCrawler(true);
     this.speed *= 0.45;
     this.runner = false;
     this.limp = false;
@@ -371,6 +393,7 @@ export class Zombie {
       this._decal = false;
       if (isHead) {
         this.headGroup.visible = false; // tête explosée
+        this._glbRig?.setHeadVisible(false);
         fx.blood(this.pos.x, this.pos.y + 1.55, this.pos.z, true);
       } else {
         for (const e of this.eyes) e.visible = false;
@@ -383,7 +406,7 @@ export class Zombie {
   // Le sang gagne du terrain à chaque touche (seuil du masque de sang des matériaux) : tête -> visage, corps -> haut et peau
   _bleed(isHead) {
     if (this.kind === 'gargoyle') return;
-    const add = (m, v) => { const u = m.userData.uBlood; u.value = Math.min(1, u.value + v); };
+    const add = (m, v) => { const u = m.userData?.uBlood; if (u) u.value = Math.min(1, u.value + v); };
     if (isHead) { add(this.faceMat, 0.16); add(this.skinMat, 0.03); } else { add(this.shirtMat, 0.09); add(this.skinMat, 0.05); add(this.pantsMat, 0.03); add(this.faceMat, 0.02); }
   }
 
@@ -494,6 +517,11 @@ export class Zombie {
 
   // ----------------------------------------------------------- Update
   update(dt, player, others, world) {
+    this._updateCore(dt, player, others, world);
+    this._glbRig?.sync(this, dt);
+  }
+
+  _updateCore(dt, player, others, world) {
     if (this.slowT > 0) this.slowT -= dt; // Veuve noire : toile qui ralentit
     this._updateMound(dt);
 
@@ -898,6 +926,7 @@ export class Zombie {
 
   dispose() {
     this.scene.remove(this.group);
+    this._glbRig?.dispose();
     for (const m of this.mats) m.dispose();
     if (this.mound) { this.scene.remove(this.mound); this.mound.geometry.dispose(); this.mound.material.dispose(); this.mound = null; }
   }

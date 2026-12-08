@@ -7,7 +7,7 @@ import { buildRealWorld } from './realworld.js';
 import { buildCitadelleWorld } from './citadelle/index.js';
 import { Player } from './player.js';
 import { makeGrenadeModel } from './fpHands.js';
-import { Zombie, zombieTextures } from './zombie.js';
+import { Zombie, zombieTextures, preloadZombieModel } from './zombie.js';
 import { Boss } from './boss.js';
 import { Tanner } from './tanner.js';
 import { Angel } from './angel.js';
@@ -21,7 +21,7 @@ import { Sfx } from './audio.js';
 import { fx } from './fx.js';
 import { Net } from './net.js';
 import { RemotePlayer, slotColor } from './remote.js';
-import { CHARACTERS, Avatar, charOf, charStatsOf, isCharUnlocked, renderPortraits } from './characters.js';
+import { CHARACTERS, Avatar, charOf, charStatsOf, isCharUnlocked, renderPortraits, preloadCharacterModels } from './characters.js';
 import { makeTeddy } from './machines.js';
 import { installMachineFx } from './machineFx.js';
 import { installVehicles } from './vehicles.js';
@@ -2291,14 +2291,13 @@ game.player.setCharacter(charOf(game.charPref));
       return c;
     });
     game.refreshCharacters();
-    // les portraits sont dessinés juste après le premier affichage (un petit contexte WebGL à part)
-    setTimeout(() => {
+    game.renderCharacterPortraits = () => {
       try {
-        portraitUrls = renderPortraits(200);
+        portraitUrls = renderPortraits(220);
         portraitUrls.forEach((u, i) => { charCards[i].querySelector('img').src = u; });
         syncTitleLoadout();
       } catch (err) { console.warn('portraits', err); }
-    }, 400);
+    };
   }
 }
 
@@ -3357,7 +3356,9 @@ function precompileShaders() {
   for (const o of temp) scene.remove(o);
   tagTex.dispose();
 }
+await Promise.all([preloadZombieModel(), preloadCharacterModels(CHARACTERS)]);
 precompileShaders();
+game.renderCharacterPortraits?.();
 
 game.reset(true);
 hud.showMenu(
