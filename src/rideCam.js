@@ -3,15 +3,11 @@ import { CONFIG } from './config.js';
 import { Avatar, mountAvatar, dismountAvatar, seatedUpdate } from './characters.js';
 
 // =====================================================================
-//  Vue à la troisième personne sur une moto (CONFIG.vehicles.cam). Il n'y a toujours qu'UNE caméra : player.camera, qui sert aussi aux tirs.
-//  - Le pivot suit l'œil du pilote (+ 0,35 m en hauteur ; épaule droite pour le passager), lissé ; la caméra recule sur un bras derrière
-//    le pivot, dans la direction de visée (lacet et tangage suivent la souris sans retard).
-//  - Collision : trois rayons pivot -> caméra (centre, puis ±0,25 m), on garde la médiane moins 0,3 m (au moins 0,8 m) ; la caméra se
-//    rapproche d'un coup et s'éloigne à 4 m/s ; plafond (passage sous immeuble, cathédrale) et sol bornent sa hauteur.
-//  - Transitions : montée 0,35 s, descente 0,25 s, visée (passager, clic droit) 0,15 s vers la première personne.
-//  - Le personnage du joueur (Avatar) est posé sur la selle : visible si le bras dépasse 0,8 m ; l'arme de la vue (viewmodel) n'est
-//    visible que si le bras est inférieur à 0,3 m. Les tirs partent d'un point avancé du bras sur le rayon de la caméra : le réticule
-//    touche ce qu'il montre, et un zombie entre la caméra et le pilote n'est pas touché.
+//  Vue à la troisième personne (à pied via CONFIG.player.tpCam ou sur un véhicule via CONFIG.vehicles.cam).
+//  Il n'y a toujours qu'UNE caméra : player.camera, qui sert aussi aux tirs.
+//  - À pied : épaule droite décalée (+0,42 m, bornée contre les murs) et rapprochée en visée (clic droit) ; les lunettes
+//    complètes (ACOG/×4/Sniper) repassent automatiquement en vue lunette à la première personne pendant la visée.
+//  - Collision : trois rayons pivot -> caméra (centre, puis ±rayOffset), médiane moins margin ; plafond et sol bornent la hauteur.
 //  - AUCUNE lumière ajoutée ni masquée (ce qui recompilerait tous les shaders).
 // =====================================================================
 
@@ -25,15 +21,18 @@ export class RideCam {
     this.k = 0;               // 0 = première personne, 1 = bras tendu
     this.dist = 0;            // distance réelle caméra - pivot (m)
     this.cl = Infinity;       // longueur autorisée par les obstacles (lissée)
-    this.len = 0;             // longueur du bras de la dernière moto
+    this.len = 0;             // longueur du bras actuelle
+    this.footArm = CONFIG.player.tpCam.arm;
+    this.downTilt = 0;
     this.pivot = new THREE.Vector3();
     this.hasPivot = false;
     this.rateUp = 1 / CONFIG.vehicles.cam.mountTime;
     this.wasVeh = false; this.wasWant = false;
     this.avatar = null;
     this.holder = new THREE.Group();
+    this.holder.rotation.order = 'YXZ';
     this.holder.visible = false;
-    this.mounted = null;      // moto sur laquelle le personnage est posé
+    this.mounted = null;      // véhicule sur lequel le personnage est posé
     this.fireNow = false;
     this.fl = { y: 0, region: 0 };
     this.d = new THREE.Vector3(); this.tmp = new THREE.Vector3();
@@ -42,33 +41,51 @@ export class RideCam {
   // Nouvelle partie / réapparition : retour à une vue normale
   reset() {
     this.k = 0; this.dist = 0; this.cl = Infinity; this.hasPivot = false; this.wasVeh = false; this.wasWant = false;
+    this.footArm = CONFIG.player.tpCam.arm; this.downTilt = 0;
     if (this.mounted) { dismountAvatar(this.holder); this.mounted = null; }
+    if (this.holder.parent) this.holder.parent.remove(this.holder);
     this.holder.visible = false;
   }
 
   get avatarVisible() { return this.holder.visible; }
-  // le joueur regarde de l'extérieur de sa moto (les tirs partent de plus loin que la caméra, l'arme de la vue est cachée)
-  get external() { return this.dist >= CONFIG.vehicles.cam.viewmodelMax; }
+  // le joueur regarde en vue externe (les tirs partent de plus loin que la caméra, le viewmodel 1re personne est caché)
+  get external() {
+    const max = this.wasVeh ? CONFIG.vehicles.cam.viewmodelMax : CONFIG.player.tpCam.viewmodelMax;
+    return this.dist >= max;
+  }
   fire() { this.fireNow = true; }
+  stab() { this.avatar?.stab(); }
 
   wantThird(veh) {
     const p = this.p;
-    return !!veh && p.game.settings.tpVehicle !== false && !(!veh.v.isDriver(veh.seat) && p.aiming); // visée du passager : retour en première personne
+    if (p.game.camLock) return false; // cinématique orbitale (Acte V)
+    if (veh) return p.game.settings.tpVehicle !== false && !(!veh.v.isDriver(veh.seat) && p.aiming);
+    if (!p.game.settings.thirdPerson) return false;
+    if (p.curCfg?.fullScope && p.aiming && !p.downed && !p.dead && !p.locked) return false; // lunette sniper/ACOG : visée directe
+    return true;
   }
 
   // Appelé à chaque image (après le tir) : renvoie true si la caméra a été placée ici (sinon Player pose la vue à la première personne).
-  // veh : { v, seat } ou null ; foot : œil à pied { x, y, z } (pivot de la sortie de moto) ; shake : secousse (m)
+  // veh : { v, seat } ou null ; foot : œil à pied { x, y, z } ; shake : secousse (m)
   update(dt, veh, foot, shake) {
-    const C = CONFIG.vehicles.cam, p = this.p, w = p.world;
+    const C = veh ? CONFIG.vehicles.cam : CONFIG.player.tpCam, p = this.p, w = p.world;
     const want = this.wantThird(veh);
     if (veh && !this.wasVeh) this.rateUp = 1 / C.mountTime;
+    else if (!veh && want && !this.wasWant) this.rateUp = 1 / C.enterTime;
     else if (veh && want && !this.wasWant) this.rateUp = 1 / C.aimTime; // retour après la visée, ou touche V
     this.wasVeh = !!veh; this.wasWant = want;
     if (want) this.k = Math.min(1, this.k + dt * this.rateUp);
     else this.k = Math.max(0, this.k - dt / (veh ? C.aimTime : C.leaveTime));
-    if (veh) this.len = veh.v.def.camArm;
 
-    if (this.k <= 0) { // première personne (ou à pied)
+    if (veh) {
+      this.len = veh.v.def.camArm;
+    } else {
+      const targetArm = (p.aiming && !p.downed && !p.dead && !p.locked) ? C.aimArm : C.arm;
+      this.footArm += (targetArm - this.footArm) * Math.min(1, dt * C.aimLerp);
+      this.len = this.footArm;
+    }
+
+    if (this.k <= 0) { // première personne complète
       this.dist = 0; this.cl = Infinity; this.hasPivot = false;
       this.syncAvatar(dt, null);
       return false;
@@ -80,7 +97,7 @@ export class RideCam {
     const sy = Math.sin(yaw), cy = Math.cos(yaw), sp = Math.sin(pitch), cp = Math.cos(pitch);
     const d = this.d.set(-sy * cp, sp, -cy * cp);
 
-    // pivot : œil du pilote + 0,35 m (passager : + 0,35 m à droite), ou centré sur le toit pour la voiture en vue externe
+    // pivot : véhicule ou épaule droite du joueur à pied (bornée contre un mur à droite)
     const t = this.tmp;
     if (veh) {
       if (veh.v.def.isCar && this.k > 0.25) {
@@ -89,9 +106,16 @@ export class RideCam {
       } else {
         veh.v.eyeWorld(veh.seat, t);
         t.y += C.pivotUp;
-        if (!veh.v.isDriver(veh.seat)) { t.x += cy * C.pivotRight; t.z -= sy * C.pivotRight; } // passager : épaule droite
+        if (!veh.v.isDriver(veh.seat)) { t.x += cy * C.pivotRight; t.z -= sy * C.pivotRight; }
       }
-    } else t.set(foot.x, foot.y, foot.z); // sortie de moto : le pivot rejoint l'œil du joueur à pied
+    } else {
+      let rOff = C.pivotRight;
+      if (w.rayHit && rOff > 0) {
+        const hitR = w.rayHit(foot.x, foot.y + C.pivotUp * 0.5, foot.z, cy, 0, -sy, rOff + 0.18);
+        rOff = Math.max(0, Math.min(rOff, hitR - 0.18));
+      }
+      t.set(foot.x + cy * rOff, foot.y + C.pivotUp, foot.z - sy * rOff);
+    }
     if (!this.hasPivot) { this.pivot.copy(t); this.hasPivot = true; }
     else this.pivot.lerp(t, 1 - Math.exp(-C.follow * dt));
     const pv = this.pivot;
@@ -101,9 +125,9 @@ export class RideCam {
     if (w.rayHit) {
       const hits = [0, C.rayOffset, -C.rayOffset].map((off) => w.rayHit(pv.x + cy * off, pv.y, pv.z - sy * off, -d.x, -d.y, -d.z, this.len));
       hits.sort((a, b) => a - b);
-      lim = hits[1] >= this.len ? this.len : Math.min(this.len, Math.max(C.minArm, hits[1] - C.margin)); // rien sur le chemin : bras entier
+      lim = hits[1] >= this.len ? this.len : Math.min(this.len, Math.max(C.minArm, hits[1] - C.margin));
     }
-    if (lim < this.cl) this.cl = lim; else this.cl = Math.min(lim, this.cl + C.retreat * dt); // proche d'un coup, loin à 4 m/s
+    if (lim < this.cl) this.cl = lim; else this.cl = Math.min(lim, this.cl + C.retreat * dt);
     const dist = Math.min(arm, this.cl);
     this.dist = dist;
 
@@ -121,12 +145,13 @@ export class RideCam {
     return true;
   }
 
-  // Le personnage du joueur est posé sur la selle (créé au premier montage en vue externe), visible si le bras dépasse 0,8 m
+  // Le personnage du joueur (Avatar) en vue 3e personne : sur le véhicule ou à pied
   syncAvatar(dt, veh) {
-    const C = CONFIG.vehicles.cam, p = this.p;
-    if (!veh || this.k <= 0) {
-      if (this.mounted) { dismountAvatar(this.holder); this.mounted = null; }
+    const p = this.p;
+    if (this.k <= 0) {
+      if (this.mounted) { dismountAvatar(this.holder); this.mounted = null; this.holder.userData.seat = -1; }
       this.holder.visible = false;
+      this.fireNow = false;
       return;
     }
     const ch = p.game.localCharacter();
@@ -137,14 +162,44 @@ export class RideCam {
       this.holder.add(this.avatar.root);
       this.holder.userData.seat = -1;
     }
-    if (this.mounted !== veh.v || this.holder.userData.seat !== veh.seat) {
-      mountAvatar(this.holder, veh.v, veh.seat, this.avatar);
-      this.mounted = veh.v; this.holder.userData.seat = veh.seat;
-    }
-    this.holder.visible = this.dist > C.avatarMin;
-    if (!this.holder.visible) return;
+
     const w = p.curW;
-    seatedUpdate(this.holder, veh.v, veh.seat, this.avatar, { dt, aimYaw: p.yaw, pitch: p.pitch, weapon: w.id, pap: w.pap | 0, reloading: w.reloading, aiming: p.aiming, fire: this.fireNow });
+    if (veh) {
+      if (this.mounted !== veh.v || this.holder.userData.seat !== veh.seat) {
+        mountAvatar(this.holder, veh.v, veh.seat, this.avatar);
+        this.mounted = veh.v; this.holder.userData.seat = veh.seat;
+      }
+      this.holder.visible = this.dist > CONFIG.vehicles.cam.avatarMin;
+      if (!this.holder.visible) { this.fireNow = false; return; }
+      seatedUpdate(this.holder, veh.v, veh.seat, this.avatar, {
+        dt, aimYaw: p.yaw, pitch: p.pitch, weapon: w.id, pap: w.pap | 0, atts: w.atts,
+        reloading: w.reloading, aiming: p.aiming, fire: this.fireNow, nvg: !!p.nvgOn,
+      });
+      this.fireNow = false;
+      return;
+    }
+
+    // À pied
+    if (this.mounted) { dismountAvatar(this.holder); this.mounted = null; this.holder.userData.seat = -1; }
+    if (this.holder.parent !== p.scene) p.scene.add(this.holder);
+    this.holder.visible = this.dist > CONFIG.player.tpCam.avatarMin;
+    if (!this.holder.visible) { this.fireNow = false; return; }
+
+    const isDown = !!(p.downed || p.dead);
+    this.downTilt += ((isDown ? -Math.PI / 2 : 0) - this.downTilt) * Math.min(1, dt * 12);
+    const vaultLift = p.vault ? 0.55 * Math.sin(Math.PI * Math.min(1, p.vault.t / p.vault.dur)) : 0;
+    this.holder.position.set(p.pos.x, p.pos.y + (isDown ? 0.25 : 0) + vaultLift, p.pos.z);
+    this.holder.rotation.set(this.downTilt, p.yaw, 0);
+
+    const speed = p.dead ? 0 : Math.hypot(p.vel.x, p.vel.z);
+    const fwd = -(p.vel.x * Math.sin(p.yaw) + p.vel.z * Math.cos(p.yaw));
+    this.avatar.setWeapon(w.id, w.pap | 0, w.atts);
+    this.avatar.update({
+      dt, speed, fwd, pitch: p.pitch, reloading: !!w.reloading,
+      aiming: !!p.aiming && !isDown && !p.locked,
+      crouching: !!p.crouching && !isDown,
+      downed: isDown, fire: this.fireNow, nvg: !!p.nvgOn,
+    });
     this.fireNow = false;
   }
 
@@ -156,18 +211,18 @@ export class RideCam {
     return a.weapon.localToWorld(out.set(0, 0.015, a.muzzleZ));
   }
 
-  // Point d'où part une grenade en vue externe : l'œil du pilote
+  // Point d'où part une grenade en vue externe : l'œil du joueur ou du pilote
   eyeOrigin(veh, foot, out) {
     if (veh) return veh.v.eyeWorld(veh.seat, out);
     return out.set(foot.x, foot.y, foot.z);
   }
 
-  // Recentrage de la vue du conducteur derrière sa moto, et tangage borné en vue externe (appelé par Player quand il est sur une moto)
+  // Recentrage de la vue du conducteur derrière sa moto, et tangage borné en vue externe
   steer(dt, veh, sinceMouse) {
     const C = CONFIG.vehicles.cam, p = this.p;
     if (this.k < 0.5) return;
     p.pitch = clamp(p.pitch, C.pitchMin, C.pitchMax);
-    if (veh.v.isDriver(veh.seat) && sinceMouse > C.recenterAfter) { // regard libre ; sans souris depuis 1,5 s : la vue revient derrière le véhicule
+    if (veh.v.isDriver(veh.seat) && sinceMouse > C.recenterAfter) {
       const dy = angDiff(veh.v.seatYaw(veh.seat) + (veh.v.model.seats[veh.seat].ry || 0), p.yaw);
       p.yaw += Math.sign(dy) * Math.min(Math.abs(dy), C.recenterRate * dt);
       const dp = C.recenterPitch - p.pitch;

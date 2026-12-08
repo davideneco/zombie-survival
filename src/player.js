@@ -438,6 +438,7 @@ export class Player {
       else if (this.onTram?.v.isTram && B.is('tramDoors', e)) this.game.tramDoors?.();
       else if (B.is('knife', e)) this.melee(this.game.time); // à pied : couteau
       else if (B.is('deploy', e)) this.game.deployKey?.(); // barricade de fortune : acheter / poser (barricades.js)
+      if (!this.vehicle && B.is('thirdPerson', e)) this.game.toggleThirdPerson?.();
       if (!this.vehicle && (B.matches('crouch', e) || e.code === 'ControlRight')) this._crouchDownAt = performance.now();
       if (B.isBound(e)) e.preventDefault(); // Espace (défilement), Tab, flèches : le navigateur ne doit pas réagir à une touche du jeu
       if (this.locked) return; // arme dans le Pack-a-Punch
@@ -665,13 +666,13 @@ export class Player {
 
     // ---- visée (ADS), zoom optique & vision nocturne ----
     this.nvgK += ((this.nvgOn ? 1 : 0) - this.nvgK) * Math.min(1, dt * 10);
-    const canAim = this.aiming && !this.downed && !this.dead && !this.driving && !this.locked && !w.reloading && !this.ride.external;
+    const canAim = this.aiming && !this.downed && !this.dead && !this.driving && !this.locked && !w.reloading && (!veh || !this.ride.external);
     this.aim += ((canAim ? 1 : 0) - this.aim) * Math.min(1, dt * (cfg.fullScope ? 10 : 14));
     const base = this.game.settings.fov;
     const zMult = cfg.zoomMult || 1.25;
-    // Grossissement optique réel : tan(fov / 2) = tan(base / 2) / zoomMult
+    // Grossissement optique réel : tan(fov / 2) = tan(base / 2) / zoomMult (adouci en 3e personne à pied)
     const targetAdsFov = Math.max(8, (2 * Math.atan(Math.tan((base * Math.PI) / 360) / zMult) * 180) / Math.PI);
-    const adsDelta = base - targetAdsFov;
+    const adsDelta = (base - targetAdsFov) * (!veh && this.ride.external ? 0.45 : 1);
     const fov = base - adsDelta * this.aim + (veh ? Math.min(12, Math.abs(veh.v.speed) * 0.55) * (1 - 0.5 * this.ride.k) : 0);
     if (!this.game.camLock && Math.abs(fov - this.camera.fov) > 0.01) {
       this.camera.fov = fov;
@@ -707,7 +708,8 @@ export class Player {
       swayX,
       swayY,
       range: rangeMeters,
-      active: !this.driving && !this.ride.external && !this.downed && !this.dead,
+      thirdPerson: !veh && this.ride.external,
+      active: !this.driving && !this.downed && !this.dead && !(veh && this.ride.external),
     });
     const pk = papPulse(w.pap | 0, now); // niveau III : le reflet pulse
     if (pk !== 1 && this.tintMats) for (const m of this.tintMats) m.emissiveIntensity = PAP_INTENSITY * pk;
@@ -914,6 +916,7 @@ export class Player {
     this.nextMelee = now + K.cooldown;
     this.meleeT = 0; this.meleeHit = false;
     this.mc = (this.mc + 1) & 255;
+    this.ride?.stab();
     this.game.sfx.knife?.('swing');
     // fente : on avance de lunge m vers un zombie proche, si on avance (touche haut)
     this.lunge = null;
@@ -950,6 +953,7 @@ export class Player {
     const K = CONFIG.knife, g = this.game, cam = this.camera;
     cam.updateMatrixWorld(true);
     this.rc.setFromCamera({ x: 0, y: 0 }, cam);
+    if (this.ride.external) this.rc.ray.origin.addScaledVector(this.rc.ray.direction, this.ride.dist);
     const ro = this.rc.ray.origin.clone(), rd = this.rc.ray.direction.clone();
     const wallT = this.world.rayHit ? this.world.rayHit(ro.x, ro.y, ro.z, rd.x, rd.y, rd.z, K.range + 0.5, true) : K.range + 0.5;
     let target = null, head = false, point = null;
@@ -1000,7 +1004,7 @@ export class Player {
     if (!g) return;
     if (this.hasAxe && !this.axeVm) this.buildAxe();
     if (this.axeVm) { this.axeVm.visible = this.hasAxe; for (const o of this.knifePieces) o.visible = !this.hasAxe; }
-    const on = this.meleeT >= 0 && !this.downed && !this.dead;
+    const on = this.meleeT >= 0 && !this.downed && !this.dead && !this.ride.external;
     g.visible = on;
     if (!on) return;
     const t = this.meleeT, hit = K.hitDelay;

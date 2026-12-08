@@ -91,7 +91,7 @@ scene.add(moon, moon.target);
 const MOON_OFFSET = new THREE.Vector3(25, 55, 15);
 
 // ------------------------------------------------------- Options (client)
-const DEFAULT_SETTINGS = { brightness: 1.4, fov: 80, sens: 1, volume: 1, music: 0.5, quality: 1, maxFps: 60, tpVehicle: true, chat: true, cinema: true, halo: true, manualGearbox: false, dayCycle: 'auto' }; // chat : afficher le chat écrit (Options) ; tpVehicle : vue à la troisième personne ; manualGearbox : boîte manuelle ou automatique ; maxFps : limite FPS (30/60/120/0)
+const DEFAULT_SETTINGS = { brightness: 1.4, fov: 80, sens: 1, volume: 1, music: 0.5, quality: 1, maxFps: 60, thirdPerson: false, tpVehicle: true, chat: true, cinema: true, halo: true, manualGearbox: false, dayCycle: 'auto' }; // chat : afficher le chat écrit (Options) ; thirdPerson : vue à la troisième personne à pied ; tpVehicle : vue à la troisième personne en véhicule ; manualGearbox : boîte manuelle ou automatique ; maxFps : limite FPS (30/60/120/0)
 const settings = { ...DEFAULT_SETTINGS };
 try { Object.assign(settings, JSON.parse(localStorage.getItem('zombie_settings') || '{}')); } catch {}
 
@@ -326,6 +326,14 @@ const game = {
     settings.tpVehicle = settings.tpVehicle === false;
     this.saveSettings();
     hud.popup(settings.tpVehicle ? 'VUE : 3E PERSONNE' : 'VUE : 1RE PERSONNE', 'bonus');
+  },
+
+  // Touche P à pied (ou Options) : bascule troisième / première personne, mémorisée
+  toggleThirdPerson() {
+    settings.thirdPerson = !settings.thirdPerson;
+    this.syncThirdPersonBtn?.();
+    this.saveSettings();
+    hud.popup(settings.thirdPerson ? 'VUE : 3E PERSONNE' : 'VUE : 1RE PERSONNE', 'bonus');
   },
 
   hitTargets() {
@@ -3243,6 +3251,20 @@ const updateClock = () => { // horloge du HUD (auto seulement)
   if (txt !== clockTxt) { clockTxt = txt; clockEl.style.display = show ? 'block' : 'none'; clockEl.innerHTML = txt; }
 };
 
+const btnThirdPerson = document.getElementById('btnThirdPerson');
+const syncThirdPerson = () => {
+  if (!btnThirdPerson) return;
+  const tp = !!settings.thirdPerson;
+  btnThirdPerson.textContent = `CAMÉRA À PIED : ${tp ? '3E PERSONNE' : '1RE PERSONNE'}`;
+  btnThirdPerson.classList.toggle('is-on', tp);
+  btnThirdPerson.classList.toggle('is-alt', !tp);
+};
+game.syncThirdPersonBtn = syncThirdPerson;
+if (btnThirdPerson) {
+  btnThirdPerson.addEventListener('click', () => { settings.thirdPerson = !settings.thirdPerson; syncThirdPerson(); game.saveSettings(); });
+}
+syncThirdPerson();
+
 const btnGearbox = document.getElementById('btnGearbox');
 const syncGearbox = () => {
   if (!btnGearbox) return;
@@ -3273,6 +3295,7 @@ document.getElementById('btnOptReset')?.addEventListener('click', (e) => {
   syncCinema(); gfx.applyCinema();
   syncHalo(); gfx.applyHalo();
   syncDay();
+  syncThirdPerson();
   syncGearbox();
   game.chat?.setVisible?.(settings.chat !== false);
   game.chat?.syncButton?.();

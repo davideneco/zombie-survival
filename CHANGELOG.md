@@ -2,6 +2,12 @@
 
 Chaque changement est poussé sur `main` (déploiement Render) avec un nouveau numéro de version et sa description ici.
 
+## v0.120.0 (2026-12-08)
+- Vue à la 3e personne à pied : bascule instantanée avec la touche `P` (reconfigurable dans les contrôles) ou via Options → Caméra (`CAMÉRA À PIED : 3E PERSONNE`), avec réglage mémorisé (`thirdPerson`).
+- Caméra à l'épaule droite (`+0,42 m`) avec collision multi-rayons contre les murs, le sol et le plafond, rapprochement en visée (clic droit) et retour automatique en vue lunette à la 1re personne avec les optiques complètes (ACOG / ×4 / Sniper).
+- Rendu et animation du personnage complet à pied (marche, sprint, accroupi, à terre, enjambement, tir, rechargement, coup de couteau, vision nocturne), viseur central conservé et tirs/mêlée/grenades recalés hors du modèle du joueur.
+- Vérifié : build Vite (`npx vite build`), test unitaire Node de `RideCam` (distances 2,15 m / 1,35 m, bornage mural, retour lunette, reset) et capture WebGL headless Chrome de 4 postures (debout, visée ADS, sprint+tir, accroupi+NVG) avec contrôle de `#btnThirdPerson` et de la touche `P`. Non vérifié : partie complète interactive en direct dans le navigateur.
+
 ## v0.119.0 (2026-12-08)
 - **Nouveaux modèles 3D réalistes (`.glb`) intégrés dans le jeu** : remplacement des silhouettes procédurales par des modèles 3D sculptés, riggés et texturés (`3 442` triangles, `1` seul `SkinnedMesh` / draw call par entité, `~300 Ko` par modèle) pour le **zombie** (`public/models/zombie.glb`) et les **8 personnages jouables** (`public/models/characters/{marc,lea,karim,chloe,lucian,picsou,klukai,harry}.glb`).
 - **Chargeurs `GLTFLoader` + synchronisation d'animations** (`src/zombieModel.js`, `src/characterModel.js`, `src/zombie.js`, `src/characters.js`, `src/main.js`) : préchargement parallèle au démarrage avant `precompileShaders()`, normalisation d'échelle/orientation, alignement quaternion exact des bras A-pose/T-pose sur l'IK des armes et les poses zombies (marche, course, rampant, attaque, fenêtre, mort, headshots), rendu des portraits du menu après préchargement (`renderPortraits` avec `ACESFilmicToneMapping` et cadrage adapté à Picsou), et repli automatique sur les modèles procéduraux si un `.glb` est absent.

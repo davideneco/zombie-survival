@@ -217,6 +217,13 @@ export const CONFIG = {
     regenDelay: 5,   // secondes sans dégâts avant de se soigner
     regenRate: 25,   // PV / seconde
     startPoints: 500,
+    // Vue à la troisième personne à pied (touche P par défaut ou Options, réglage `thirdPerson` mémorisé).
+    tpCam: {
+      arm: 2.15, aimArm: 1.35, pivotUp: 0.16, pivotRight: 0.42,
+      follow: 16, aimLerp: 14, rayOffset: 0.22, margin: 0.28, minArm: 0.55, retreat: 5,
+      ceilingMargin: 0.35, floorMargin: 0.45, enterTime: 0.25, leaveTime: 0.2,
+      avatarMin: 0.65, viewmodelMax: 0.3,
+    },
   },
 
   // Armes. type : 'auto' (rafale tant qu'on tire), 'semi' (une balle par clic ; fireRate = plafond), 'shotgun' (plombs).
@@ -1338,6 +1345,7 @@ CONFIG.keybinds = [
   { id: 'nvg', group: 'Équipement', label: 'Lunettes de vision nocturne (activer / désactiver)', def: 'key:l', kind: 'key', ctx: 'all' },
   { id: 'interact', group: 'Équipement', label: 'Interagir (acheter, porte, machine, réanimer, moto, vélo)', def: 'key:e', kind: 'key', ctx: 'all' },
   { id: 'map', group: 'Équipement', label: 'Carte', def: 'key:m', kind: 'key', ctx: 'all' },
+  { id: 'thirdPerson', group: 'Équipement', label: 'Vue 1re / 3e personne (à pied)', def: 'key:p', kind: 'key', ctx: 'foot' },
   { id: 'vehicleView', group: 'Conduite & Véhicules', label: 'Changer de vue (en voiture, moto, vélo ou tram)', def: 'key:v', kind: 'key', ctx: 'moto' },
   { id: 'gearMode', group: 'Conduite & Véhicules', label: 'Boîte de vitesses : basculer Automatique / Manuel', def: 'key:t', kind: 'key', ctx: 'moto' },
   { id: 'gearUp', group: 'Conduite & Véhicules', label: 'Passer le rapport supérieur (Rapport +)', def: 'key:x', kind: 'key', ctx: 'moto' },

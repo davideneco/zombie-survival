@@ -162,16 +162,16 @@ export class Hud {
   }
 
   // Viseur optique ADS (point rouge, holo, ACOG ×3, tactique ×4, sniper, balistique ×8) + fondu du réticule au jugé
-  setOptic({ type = 'iron', zoom = 1.25, label = '', aim = 0, fullScope = false, swayX = 0, swayY = 0, range = null, active = true } = {}) {
+  setOptic({ type = 'iron', zoom = 1.25, label = '', aim = 0, fullScope = false, swayX = 0, swayY = 0, range = null, thirdPerson = false, active = true } = {}) {
     const ov = this.el.opticOverlay;
     const ch = this.el.crosshair;
-    const isOptic = active && type && type !== 'iron';
+    const isOptic = active && !thirdPerson && type && type !== 'iron';
     const startAt = fullScope ? 0.58 : 0.24;
     const span = fullScope ? 0.32 : 0.62;
     const op = isOptic ? Math.max(0, Math.min(1, (aim - startAt) / span)) : 0;
 
     if (ch) {
-      const chOp = !active ? 0 : isOptic ? Math.max(0, 1 - aim * 1.55) : Math.max(0.22, 1 - aim * 0.78);
+      const chOp = !active ? 0 : thirdPerson ? (aim > 0.2 ? 0.9 : 1) : isOptic ? Math.max(0, 1 - aim * 1.55) : Math.max(0.22, 1 - aim * 0.78);
       const chKey = chOp.toFixed(2);
       if (this.cache._chOp !== chKey) {
         this.cache._chOp = chKey;
