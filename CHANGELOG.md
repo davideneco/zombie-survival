@@ -2,6 +2,10 @@
 
 Chaque changement est poussé sur `main` (déploiement Render) avec un nouveau numéro de version et sa description ici.
 
+## v0.120.1 (2026-12-08)
+- Nettoyage : suppression du dossier temporaire de profil navigateur (`http:/...`) inclus par erreur dans la publication précédente, sans impact sur le jeu.
+- Vérifié : `git diff` ne contient plus aucun fichier temporaire ni capture d'écran, et `npx vite build` passe sans erreur. Non vérifié : relance interactive du jeu complet.
+
 ## v0.120.0 (2026-12-08)
 - Vue à la 3e personne à pied : bascule instantanée avec la touche `P` (reconfigurable dans les contrôles) ou via Options → Caméra (`CAMÉRA À PIED : 3E PERSONNE`), avec réglage mémorisé (`thirdPerson`).
 - Caméra à l'épaule droite (`+0,42 m`) avec collision multi-rayons contre les murs, le sol et le plafond, rapprochement en visée (clic droit) et retour automatique en vue lunette à la 1re personne avec les optiques complètes (ACOG / ×4 / Sniper).
