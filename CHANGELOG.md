@@ -2,6 +2,12 @@
 
 Chaque changement est poussé sur `main` (déploiement Render) avec un nouveau numéro de version et sa description ici.
 
+## v0.120.2 (2026-12-09)
+- Refonte des 9 modèles 3D (`.glb` du zombie et des 8 personnages) : suppression complète des pics aux épaules, des pincements/coupures sous le menton et du halo clair de détourage sur les visages et épaules ; ajout d'un os `Neck` (`Spine1 → Neck → Head`), d'épaules sphériques continues ancrées dans le torse, de mains/bottes sculptées et de cartes normales + rugosité PBR intégrées (~510–625 Ko par modèle).
+- Correction d'échelle de Picsou et des variantes de taille (`characterModel.js` normalisé à `1,76 m` avant l'échelle `Avatar.root`) pour que l'arme se place dans les mains et non devant le visage.
+- Refonte complète des hitboxes des zombies (`zombie.js`, `zombieSkin.js`, `zombieModel.js`) : `hitHead` (`r = 0,165 m`) et `hitTorso` verrouillés directement sur les os `Head` et `Spine1` du squelette `.glb` (et `hitLegs` séparée, désactivée chez les rampants), suppression de la boîte géante (`1,0 × 1,65 × 0,8 m`) qui bloquait le bas du visage et dépassait dans le vide ; ajustement du rayon en 3e personne (`player.js`, `dist - 0,25 m`) pour toucher à bout portant.
+- Vérifié : build `npx vite build`, contrôle visuel WebGL headless Chrome de l'ensemble des 9 modèles en posture de combat + filaire des hitboxes (`v2_inspect.png`) et tests raycast (`headHitHead: true`, `bodyHitIsBody: true`, `sideAirMissed: true`). Non vérifié : session complète interactive en direct dans le navigateur.
+
 ## v0.120.1 (2026-12-08)
 - Nettoyage : suppression du dossier temporaire de profil navigateur (`http:/...`) inclus par erreur dans la publication précédente, sans impact sur le jeu.
 - Vérifié : `git diff` ne contient plus aucun fichier temporaire ni capture d'écran, et `npx vite build` passe sans erreur. Non vérifié : relance interactive du jeu complet.

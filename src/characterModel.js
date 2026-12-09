@@ -15,6 +15,7 @@ let LOAD_ALL_PROMISE = null;
 const BONE_ALIASES = {
   hips: ['hips', 'pelvis', 'root_hips', 'mixamorighips', 'bip01_pelvis', 'cc_base_hip'],
   spine: ['spine1', 'spine_01', 'spine', 'chest', 'upperchest', 'mixamorigspine1', 'mixamorigspine', 'bip01_spine1'],
+  neck: ['neck', 'mixamorigneck', 'bip01_neck', 'cc_base_neck'],
   head: ['head', 'mixamorighead', 'bip01_head', 'cc_base_head'],
   leftArm: ['leftarm', 'leftupperarm', 'upperarm_l', 'upper_arm_l', 'arm_l', 'l_upperarm', 'mixamorigleftarm', 'bip01_l_upperarm'],
   leftForeArm: ['leftforearm', 'leftlowerarm', 'lowerarm_l', 'forearm_l', 'l_forearm', 'mixamorigleftforearm', 'bip01_l_forearm'],
@@ -121,7 +122,7 @@ async function loadOne(id, targetHeight = 1.76) {
 export async function preloadCharacterModels(characters) {
   if (LOAD_ALL_PROMISE) return LOAD_ALL_PROMISE;
   LOAD_ALL_PROMISE = Promise.all(
-    characters.map((ch) => loadOne(ch.id, 1.76 * (ch.scale?.[1] || 1)))
+    characters.map((ch) => loadOne(ch.id, 1.76))
   );
   return LOAD_ALL_PROMISE;
 }
@@ -130,6 +131,7 @@ export const hasCharacterModel = (id) => TEMPLATES.has(id);
 
 const _qParent = new THREE.Quaternion();
 const _qTorso = new THREE.Quaternion();
+const _qNeck = new THREE.Quaternion();
 const _qPitch = new THREE.Quaternion();
 const _qHead = new THREE.Quaternion();
 const _qSh = new THREE.Quaternion();
@@ -203,7 +205,13 @@ export function instantiateCharacterRig(id) {
       applyModelDelta(b.spine, _qTorso);
 
       _qHead.copy(_qTorso).multiply(avatar.headG.quaternion);
-      applyModelDelta(b.head, _qHead, _qTorso);
+      if (b.neck) {
+        _qNeck.copy(_qTorso).slerp(_qHead, 0.42);
+        applyModelDelta(b.neck, _qNeck, _qTorso);
+        applyModelDelta(b.head, _qHead, _qNeck);
+      } else {
+        applyModelDelta(b.head, _qHead, _qTorso);
+      }
 
       _qPitch.copy(_qTorso).multiply(avatar.pitchG.quaternion);
       // Avatar.arms[0] = côté -1 (gauche), Avatar.arms[1] = côté +1 (droite)

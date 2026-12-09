@@ -153,13 +153,14 @@ export class Zombie {
       this.legs.push({ hip, knee, side: sx });
     }
 
-    // Hitbox du corps
-    const hitBody = mesh(G.hitBody, A.hitMat, this.group, 0, 0.82, 0, false, false);
+    // Hitbox du corps (repli procédural / variantes spéciales : bornée sous le cou pour ne pas masquer la tête)
+    const hitBody = mesh(G.hitBody, A.hitMat, this.group, 0, 0.73, 0, false, false);
     hitBody.userData = { zombie: this, head: false };
     this.meshes.push(hitBody);
     this.hitBody = hitBody;
+    this.hitHead = hitHead;
 
-    // Modèle 3D externe (.glb) si préchargé : remplace les maillages procéduraux tout en gardant les hitboxes et les proxies d'animation
+    // Modèle 3D externe (.glb) si préchargé : remplace les maillages procéduraux et verrouille les hitboxes sur les os réels
     if (hasZombieModel() && !opts.kind) {
       const rig = instantiateZombieRig();
       if (rig && (!opts.crawler || rig.hasBones)) {
@@ -169,6 +170,23 @@ export class Zombie {
         if (rig.mats.length) {
           for (const pm of this.mats) pm.dispose();
           this.mats = rig.mats;
+        }
+        if (rig.bones.head && rig.bones.spine) {
+          const invS = 1 / (rig.scale || 1);
+          hitHead.parent?.remove(hitHead);
+          hitBody.parent?.remove(hitBody);
+          const rigHead = mesh(G.hitHead, A.hitMat, rig.bones.head.bone, 0, 0.12 * invS, 0.015 * invS, false, false);
+          rigHead.scale.setScalar(0.92 * invS); // ~0.165 m radius matching skull
+          rigHead.userData = { zombie: this, head: true };
+          const rigTorso = mesh(G.hitTorso, A.hitMat, rig.bones.spine.bone, 0, 0.25 * invS, 0, false, false);
+          rigTorso.scale.setScalar(invS);
+          rigTorso.userData = { zombie: this, head: false };
+          const rigLegs = mesh(G.hitLegs, A.hitMat, this.group, 0, 0.43, 0, false, false);
+          rigLegs.userData = { zombie: this, head: false };
+          this.hitHead = rigHead;
+          this.hitBody = rigTorso;
+          this.hitLegs = rigLegs;
+          this.meshes = [rigHead, rigTorso, rigLegs];
         }
       } else if (rig) {
         rig.dispose();
@@ -307,9 +325,15 @@ export class Zombie {
     this.speed *= 0.45;
     this.runner = false;
     this.limp = false;
-    // hitbox couchée
-    this.hitBody.position.set(0, 0.3, 0.35);
-    this.hitBody.scale.set(1.0, 0.42, 1.5);
+    if (this.hitLegs) {
+      this.hitLegs.visible = false;
+      this.meshes = this.meshes.filter((m) => m !== this.hitLegs);
+    }
+    if (!this._glbRig) {
+      // hitbox couchée (modèle procédural)
+      this.hitBody.position.set(0, 0.3, 0.35);
+      this.hitBody.scale.set(1.0, 0.42, 1.5);
+    }
   }
 
   _poseCrawl(walk, attacking) {

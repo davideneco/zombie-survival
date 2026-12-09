@@ -19,6 +19,7 @@ let LOAD_PROMISE = null;
 const BONE_ALIASES = {
   hips: ['hips', 'pelvis', 'root_hips', 'mixamorighips', 'bip01_pelvis', 'cc_base_hip'],
   spine: ['spine1', 'spine_01', 'spine', 'chest', 'upperchest', 'mixamorigspine1', 'mixamorigspine', 'bip01_spine1'],
+  neck: ['neck', 'mixamorigneck', 'bip01_neck', 'cc_base_neck'],
   head: ['head', 'mixamorighead', 'bip01_head', 'cc_base_head'],
   jaw: ['jaw', 'jaw_bone', 'chin', 'cc_base_jawroot'],
   leftArm: ['leftarm', 'leftupperarm', 'upperarm_l', 'upper_arm_l', 'arm_l', 'l_upperarm', 'mixamorigleftarm', 'bip01_l_upperarm'],
@@ -150,6 +151,7 @@ export const hasZombieModel = () => !!TEMPLATE;
 // Calculs réutilisables pour transférer les rotations en espace modèle sur n'importe quel squelette
 const _qParent = new THREE.Quaternion();
 const _qSpine = new THREE.Quaternion();
+const _qNeck = new THREE.Quaternion();
 const _qHead = new THREE.Quaternion();
 const _qJaw = new THREE.Quaternion();
 const _qSh = new THREE.Quaternion();
@@ -249,6 +251,8 @@ export function instantiateZombieRig() {
   return {
     root,
     mats,
+    bones: b,
+    scale: TEMPLATE.scale,
     hasBones: Object.keys(b).length > 0,
     setHeadVisible(vis) {
       if (b.head) {
@@ -282,7 +286,13 @@ export function instantiateZombieRig() {
       applyModelDelta(b.spine, _qSpine);
 
       _qHead.copy(_qSpine).multiply(zombie.headGroup.quaternion);
-      applyModelDelta(b.head, _qHead, _qSpine);
+      if (b.neck) {
+        _qNeck.copy(_qSpine).slerp(_qHead, 0.42);
+        applyModelDelta(b.neck, _qNeck, _qSpine);
+        applyModelDelta(b.head, _qHead, _qNeck);
+      } else {
+        applyModelDelta(b.head, _qHead, _qSpine);
+      }
 
       if (b.jaw) {
         _qJaw.copy(_qHead).multiply(zombie.jaw.quaternion);

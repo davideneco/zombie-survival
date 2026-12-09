@@ -953,7 +953,7 @@ export class Player {
     const K = CONFIG.knife, g = this.game, cam = this.camera;
     cam.updateMatrixWorld(true);
     this.rc.setFromCamera({ x: 0, y: 0 }, cam);
-    if (this.ride.external) this.rc.ray.origin.addScaledVector(this.rc.ray.direction, this.ride.dist);
+    if (this.ride.external) this.rc.ray.origin.addScaledVector(this.rc.ray.direction, Math.max(0, this.ride.dist - 0.25));
     const ro = this.rc.ray.origin.clone(), rd = this.rc.ray.direction.clone();
     const wallT = this.world.rayHit ? this.world.rayHit(ro.x, ro.y, ro.z, rd.x, rd.y, rd.z, K.range + 0.5, true) : K.range + 0.5;
     let target = null, head = false, point = null;
@@ -1063,7 +1063,7 @@ export class Player {
       const sx = (Math.random() - 0.5) * 2 * cfg.spread * mul;
       const sy = (Math.random() - 0.5) * 2 * cfg.spread * mul;
       this.rc.setFromCamera({ x: sx, y: sy }, this.camera);
-      if (ext) this.rc.ray.origin.addScaledVector(this.rc.ray.direction, this.ride.dist); // vue externe : le rayon part du pilote (bras avancé)
+      if (ext) this.rc.ray.origin.addScaledVector(this.rc.ray.direction, Math.max(0, this.ride.dist - 0.25)); // vue externe : le rayon part près du pilote (y compris à bout portant)
       this.rc.far = cfg.range;
       // Grande carte : les murs sont testés par la grille de collision (rapide), seuls les zombies par maillage.
       const fast = !!this.world.rayHit;

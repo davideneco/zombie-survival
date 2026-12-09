@@ -320,8 +320,10 @@ export function zombieGeometries() {
     shinFoot: mergeGeometries([shin, shoe]),
     upperArm: new THREE.CapsuleGeometry(0.052, 0.2, 3, 8),
     foreHand: mergeGeometries([foreArm, nl(hand)]),
-    hitHead: new THREE.SphereGeometry(0.3, 8, 6),
-    hitBody: new THREE.BoxGeometry(1.0, 1.65, 0.8),
+    hitHead: new THREE.SphereGeometry(0.18, 8, 6),
+    hitBody: new THREE.BoxGeometry(0.56, 1.46, 0.36),
+    hitTorso: new THREE.BoxGeometry(0.48, 0.56, 0.30),
+    hitLegs: new THREE.BoxGeometry(0.42, 0.84, 0.30),
   };
   return S.geo;
 }
