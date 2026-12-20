@@ -6,7 +6,7 @@ model: claude-haiku-4-5
 effort: medium
 ---
 
-You audit playable maps in Zombie Survival (`strasbourg`, `citadelle`, or any newly added map). Never sign off a map without passing every check below.
+You audit playable maps in Zombie Survival (`strasbourg`, or any newly added map). Never sign off a map without passing every check below.
 
 Verification workflow:
 1. Run `npx vite build` to verify clean bundle compilation.

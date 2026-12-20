@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Automated Map QA Auditor for Zombie Survival (multi-map: strasbourg, citadelle, ...).
+// Automated Map QA Auditor for Zombie Survival.
 // Verifies EVERY map before release:
 //   1. Closed-door zone isolation (0 free leaks into locked zones when all doors are closed)
 //   2. Per-door bypass audit (0 paid doors circumventable via pinholes, ends, or hollow buildings)
@@ -10,7 +10,7 @@
 //   7. Console / WebGL zero-error check + optional multi-angle screenshots
 //
 // Usage:
-//   node tools/map-audit.mjs [--map citadelle|strasbourg] [--url http://localhost:5173/] [--out /tmp/audit] [--shots]
+//   node tools/map-audit.mjs [--map strasbourg] [--url http://localhost:5173/] [--out /tmp/audit] [--shots]
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -23,7 +23,7 @@ const argVal = (k, def = null) => {
 };
 const hasFlag = (k) => args.includes(k);
 
-const mapId = argVal('--map', 'citadelle');
+const mapId = argVal('--map', 'strasbourg');
 const baseUrl = argVal('--url', 'http://localhost:5173/');
 const outDir = path.resolve(argVal('--out', `/tmp/map-audit-${mapId}`));
 const takeShots = hasFlag('--shots');
@@ -147,7 +147,7 @@ AUDIT_JS = r"""async () => {
   }
   const onMainNav = (zi) => {
     const a = w.zoneArea?.[zi];
-    return !a || a === 'citadelle' || a === 'island' || a === 'outer';
+    return !a || a === 'island' || a === 'outer';
   };
   const unreachableZones = [];
   for (let zi = 0; zi < w.zoneNames.length; zi++) {
@@ -261,24 +261,6 @@ with sync_playwright() as p:
 
     res = page.evaluate(AUDIT_JS)
     res["errors"] = errors
-
-    if TAKE_SHOTS and MAP_ID == "citadelle":
-        # Multi-angle screenshots: Citadelle plateau + Porte de la Ville + hillside ramp + Besançon Centre-Ville landmarks + basements
-        shots = [
-            ("courtyard_nord", (76, None, 48, -1.4, -0.02)),
-            ("porte_ville_citadelle", (-239, None, -221, 3.11, 0.12)),
-            ("montee_citadelle", (-185, None, -268, -0.82, -0.06)),
-            ("porte_noire", (-262, None, -477, -2.46, 0.11)),
-            ("place_granvelle", (-531, None, -577, 0.82, 0.03)),
-            ("pont_battant", (-948, None, -1066, 0.92, -0.04)),
-            ("gare_deau", (-1070, None, -330, 1.4, -0.02)),
-            ("stair_esplanade_top", (-57, 0, -99, -1.5708, -0.35)),
-        ]
-        for label, (x, y, z, yaw, pitch) in shots:
-            y_expr = f"{y}" if y is not None else f"game.world.terrainY({x}, {z})"
-            page.evaluate(f"() => {{ game.player.pos.set({x}, {y_expr}, {z}); game.player.yaw = {yaw}; game.player.pitch = {pitch}; game.update(1/60); }}")
-            page.wait_for_timeout(250)
-            page.screenshot(path=f"{OUT_DIR}/{label}.png", timeout=30000)
 
     with open(f"{OUT_DIR}/audit.json", "w") as f:
         json.dump(res, f, indent=2, ensure_ascii=False)

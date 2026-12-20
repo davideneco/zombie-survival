@@ -52,4 +52,4 @@ All agents share the codebase, sound included (`src/audio.js`, `src/music.js`, `
 - Balance values live in `src/config.js`. `docs/REFERENCE.md` and `docs/csv/` are generated (`node tools/make-docs.mjs`), never edited by hand.
 - No copyrighted music (`public/music/theme.*` is git-ignored). No screenshots, logs or `dist/` in commits.
 - Verification: `npx vite build`, `npm run audit -- --map <id>` (`tools/map-audit.mjs`), then the real game headless via `.claude/skills/play-test/harness.mjs`.
-- Save tokens: grep before reading big files (`src/main.js`, `src/realworld.js`, `src/citadelle/index.js`, `src/vehicles.js`, `src/config.js`), never read `public/data/*.json`, `package-lock.json` or generated docs, keep reports short.
+- Save tokens: grep before reading big files (`src/main.js`, `src/realworld.js`, `src/vehicles.js`, `src/config.js`), never read `public/data/*.json`, `package-lock.json` or generated docs, keep reports short.

@@ -278,22 +278,6 @@
       box-shadow: none;
     }
     #overlay .btn-edit-mini:hover { background: rgba(56, 189, 248, 0.28); box-shadow: none; }
-    .map-picks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-    .map-pick {
-      text-align: left;
-      padding: 8px 10px;
-      border-radius: 8px;
-      background: rgba(15, 23, 42, 0.72);
-      border: 1px solid rgba(148, 163, 184, 0.25);
-      color: #cbd5e1;
-      cursor: pointer;
-      transition: all 0.14s ease;
-    }
-    .map-pick:hover { border-color: rgba(255, 210, 74, 0.65); background: rgba(30, 41, 59, 0.85); }
-    .map-pick.sel { border-color: #ffd24a; background: rgba(255, 210, 74, 0.14); box-shadow: 0 0 0 1px rgba(255, 210, 74, 0.35); }
-    .map-pick[data-map="citadelle"].sel { border-color: #22d3ee; background: linear-gradient(135deg, rgba(6, 78, 108, 0.45), rgba(88, 28, 135, 0.35)); box-shadow: 0 0 16px rgba(34, 211, 238, 0.28), inset 0 0 0 1px rgba(192, 96, 255, 0.35); }
-    .map-pick b { display: block; font-size: 13px; color: #fff; letter-spacing: 0.4px; }
-    .map-pick small { display: block; font-size: 11px; color: #94a3b8; margin-top: 2px; line-height: 1.25; }
     .hero-actions { display: flex; flex-direction: column; gap: 10px; }
     #overlay .btn-hero-primary {
       margin: 0;
@@ -2305,10 +2289,6 @@
           <div class="hero-eyebrow" id="heroEyebrow"><i class="hero-dot"></i> STRASBOURG · GRANDE ÎLE &amp; CATHÉDRALE</div>
           <div class="hero-title">ZOMBIE SURVIVAL</div>
           <p class="hero-sub" id="heroSub">Survivez aux hordes dans une reconstitution réelle de Strasbourg — du TGV en approche jusqu'au sommet de la Cathédrale, seul ou jusqu'à 4 en co-op.</p>
-        </div>
-
-        <div class="map-picks" id="mapPicks" hidden>
-          <button type="button" class="map-pick" data-map="strasbourg"><b>⛪ Strasbourg</b><small>Grande Île · 27 zones &amp; Tram</small></button>
         </div>
 
         <div class="hero-loadout" id="titleLoadout">

@@ -2,9 +2,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { warmUpload } from './gpuOnly.js';
 import { shareProgramFlags } from './programShare.js';
-import { CONFIG, MAPS, CURRENT_MAP, papAmmoMult } from './config.js';
+import { CONFIG, papAmmoMult } from './config.js';
 import { buildRealWorld } from './realworld.js';
-import { buildCitadelleWorld } from './citadelle/index.js';
 import { Player } from './player.js';
 import { makeGrenadeModel } from './fpHands.js';
 import { Zombie, zombieTextures, preloadZombieModel } from './zombie.js';
@@ -121,7 +120,7 @@ window.addEventListener('resize', () => {
 fx.init(scene);
 const hud = new Hud();
 const sfx = new Sfx();
-const world = CURRENT_MAP === 'citadelle' ? await buildCitadelleWorld(scene, renderer) : await buildRealWorld(scene, renderer);
+const world = await buildRealWorld(scene, renderer);
 installShadowProxies(renderer, () => world.localArea);
 detailCull.camera = camera; // (detailCull.js) frustum test of the merged city tiles
 
@@ -2072,43 +2071,11 @@ installBarrels(game, { scene, world, sfx }); // explosive barrels next to them (
 installTransfer(game, { world, hud, sfx, scene }); // tram Gare Centrale <-> Homme de Fer (v0.79.0)
 installBridge(game, { world, hud, sfx }); // gate + bridge to the Krutenau district (district/bridge.js)
 installTiles(game, { world, scene, camera }); // world tiles outside the island core, streamed around the local camera (step B, tiles.js)
-const START_LABELS = CURRENT_MAP === 'citadelle'
-  ? { island: 'Citadelle Vauban — Front Saint-Étienne' }
-  : {
-      intro: 'TGV inOui 9572 — arrivée en gare (intro)',
-      gare: 'Gare Centrale (quai 1)',
-      island: 'Grande Île — lieu aléatoire',
-    };
-{ // Sélecteur de carte sur l'écran d'accueil + présentation adaptée à la map active
-  const mapBtns = [...document.querySelectorAll('#mapPicks .map-pick')];
-  for (const b of mapBtns) {
-    const id = b.dataset.map;
-    b.classList.toggle('sel', id === CURRENT_MAP);
-    b.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (!MAPS[id] || MAPS[id].hidden || id === CURRENT_MAP) return;
-      try { localStorage.setItem('zombie_map', id); } catch {}
-      const u = new URL(location.href);
-      u.searchParams.set('map', id);
-      location.href = u.toString();
-    });
-  }
-  if (CURRENT_MAP === 'citadelle') {
-    const eb = document.getElementById('heroEyebrow');
-    if (eb) eb.innerHTML = '<i class="hero-dot"></i> BESANÇON · CITADELLE VAUBAN &amp; SOUS-SOLS';
-    const sub = document.getElementById('heroSub');
-    if (sub) sub.textContent = "Survivez dans la forteresse Vauban de Besançon : remparts, bâtiments fortifiés multi-étages, casemates souterraines et Pack-a-Punch.";
-    const st = document.getElementById('scTitle');
-    if (st) st.textContent = 'OPÉRATION CITADELLE';
-    const sg = document.getElementById('scGrid');
-    if (sg) sg.innerHTML = `
-      <div class="sc-item"><div class="sc-ico">🏰</div><div><b>Forteresse Vauban réelle</b><span>Front Saint-Étienne, Front Royal, Cour d'Honneur et Bastions d'après OpenStreetMap &amp; IGN.</span></div></div>
-      <div class="sc-item"><div class="sc-ico">🕳</div><div><b>Sous-sols voûtés &amp; Pack-a-Punch</b><span>Descendez dans les casemates et les souterrains de l'Arsenal (-4,2 m) pour améliorer vos armes.</span></div></div>
-      <div class="sc-item"><div class="sc-ico">🪜</div><div><b>Bâtiments Fortifiés &amp; Barricades</b><span>Étages praticables avec escaliers, fenêtres barricadées, caisses de munitions et barils explosifs.</span></div></div>
-      <div class="sc-item"><div class="sc-ico">⚡</div><div><b>Rythme Nerveux · 10 Zones</b><span>Progression rapide avec 23 armes, atelier [T], boîte mystère et les 16 atouts.</span></div></div>
-    `;
-  }
-}
+const START_LABELS = {
+  intro: 'TGV inOui 9572 — arrivée en gare (intro)',
+  gare: 'Gare Centrale (quai 1)',
+  island: 'Grande Île — lieu aléatoire',
+};
 let portraitUrls = [];
 let previewCharIdx = game.charPref;
 let charCards = [];
@@ -2225,15 +2192,9 @@ game.refreshCharacters = () => {
   renderCharDetail(previewCharIdx);
   syncTitleLoadout();
 };
-{ // menu : « Départ » (train intro / Gare Centrale / Grande Île ou Citadelle), remembered locally ; default CONFIG.start (v0.81.0)
+{ // menu : « Départ » (train intro / Gare Centrale / Grande Île), remembered locally ; default CONFIG.start (v0.81.0)
   const sel = document.getElementById('startArea'), qs = new URLSearchParams(location.search);
   const pickBtns = [...document.querySelectorAll('#spawnPicks .spawn-pick')];
-  if (CURRENT_MAP === 'citadelle') {
-    for (const b of pickBtns) {
-      if (b.dataset.spawn === 'island') b.innerHTML = '<b>🏰 Front Saint-Étienne</b><small>Parvis d\'entrée de la Citadelle</small>';
-      else b.style.display = 'none';
-    }
-  }
   const ok = (v) => (v === 'intro' ? !!game.introAvailable : v === 'gare' ? !!world.gare : v === 'island');
   let v = localStorage.getItem('zombie_start') || (CONFIG.start === 'classic' ? 'island' : CONFIG.start);
   if (qs.has('debug')) v = qs.has('intro') ? 'intro' : qs.has('gare') ? 'gare' : 'island'; // ?debug alone : the classic start (test harness)
@@ -2250,7 +2211,7 @@ game.refreshCharacters = () => {
   };
   if (sel) {
     for (const o of sel.options) o.disabled = !ok(o.value);
-    sel.disabled = !world.gare && CURRENT_MAP === 'strasbourg';
+    sel.disabled = !world.gare;
     sel.addEventListener('change', () => {
       game.startArea = sel.value;
       game.activeSpawn = null;
@@ -3026,16 +2987,6 @@ async function joinRoom(rawCode, retries = 0) {
     });
 
     net.on('joined', (m) => {
-      if (m.map && MAPS[m.map] && !MAPS[m.map].hidden && m.map !== CURRENT_MAP) {
-        try { localStorage.setItem('zombie_map', m.map); } catch {}
-        try { net.send({ t: 'leave' }); } catch {}
-        net.close();
-        const u = new URL(location.href);
-        u.searchParams.set('map', m.map);
-        u.searchParams.set('join', m.code);
-        location.href = u.toString();
-        return;
-      }
       net.id = m.id;
       game.mySlot = m.slot || 0;
       game.player.setCharacter(charOf(game.mySlot));

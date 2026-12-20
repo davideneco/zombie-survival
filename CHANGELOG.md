@@ -2,6 +2,11 @@
 
 Chaque changement est poussé sur `main` (déploiement Render) avec un nouveau numéro de version et sa description ici.
 
+## v0.120.3 (2026-12-20)
+- Suppression complète de la carte **Citadelle de Besançon / La Boucle** du dépôt (`src/citadelle/`, `public/data/citadelle.json`, `tools/fetch-citadelle.mjs`) et du helper `installCustomTerrain` devenu inutilisé (`src/terrain.js`).
+- Nettoyage des restes de sélection multi-cartes dans `src/config.js`, `src/main.js`, `index.html`, `src/account.js`, `server/accounts.mjs`, `tools/map-audit.mjs` et la doc des agents/skills (`AGENTS.md`, `.claude/`).
+- Vérifié : `git grep` sans référence résiduelle active à `citadelle` / `besancon` / `doubs`, `node --check` sur `server/accounts.mjs` et `server/rooms.mjs`, et `npx vite build` réussi (132 modules, 0 erreur). Non vérifié : lancement interactif complet dans un navigateur ni tests réseau multijoueur / Neon DB.
+
 ## v0.120.2 (2026-12-09)
 - Refonte des 9 modèles 3D (`.glb` du zombie et des 8 personnages) : suppression complète des pics aux épaules, des pincements/coupures sous le menton et du halo clair de détourage sur les visages et épaules ; ajout d'un os `Neck` (`Spine1 → Neck → Head`), d'épaules sphériques continues ancrées dans le torse, de mains/bottes sculptées et de cartes normales + rugosité PBR intégrées (~510–625 Ko par modèle).
 - Correction d'échelle de Picsou et des variantes de taille (`characterModel.js` normalisé à `1,76 m` avant l'échelle `Avatar.root`) pour que l'arme se place dans les mains et non devant le visage.

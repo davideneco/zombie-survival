@@ -8,7 +8,6 @@ description: Run automated Zombie Survival map QA via tools/map-audit.mjs (detec
 Requires the Vite dev server on port 5173 (see `play-test`).
 
 ```bash
-node tools/map-audit.mjs --map citadelle --url http://localhost:5173/ --out /tmp/audit-citadelle --shots
 node tools/map-audit.mjs --map strasbourg --url http://localhost:5173/ --out /tmp/audit-strasbourg
 ```
 

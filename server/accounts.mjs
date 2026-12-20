@@ -173,23 +173,21 @@ function sanitizeStats(raw) {
 function defaultMapStats() {
   return {
     strasbourg: { bestRound: 0, kills: 0, games: 0, victories: 0 },
-    citadelle: { bestRound: 0, kills: 0, games: 0, victories: 0 },
   };
 }
 
 function sanitizeMapStats(raw) {
   const out = defaultMapStats();
   if (!raw || typeof raw !== 'object') return out;
-  for (const k of ['strasbourg', 'citadelle']) {
-    const m = raw[k];
-    if (!m || typeof m !== 'object') continue;
-    out[k] = {
+  const m = raw.strasbourg;
+  if (m && typeof m === 'object') {
+    out.strasbourg = {
       bestRound: clampInt(m.bestRound, 0, 999),
       kills: clampInt(m.kills, 0, 1e7),
       games: clampInt(m.games, 0, 1e6),
       victories: clampInt(m.victories, 0, 1e6),
     };
-    out[k].victories = Math.min(out[k].victories, out[k].games);
+    out.strasbourg.victories = Math.min(out.strasbourg.victories, out.strasbourg.games);
   }
   return out;
 }
@@ -213,7 +211,7 @@ function sanitizeExtraProfile(raw) {
   const p = raw && typeof raw === 'object' ? raw : {};
   const bio = String(p.bio || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 80);
   const emblem = ALLOWED_EMBLEMS.has(p.emblem) ? p.emblem : 'auto';
-  const favMap = p.favMap === 'citadelle' ? 'citadelle' : 'strasbourg';
+  const favMap = 'strasbourg';
   const trophies = clampInt(p.trophies, 0, 1e5);
   const mapStats = sanitizeMapStats(p.mapStats);
   const settings = sanitizePlainObj(p.settings, 40);
@@ -231,7 +229,7 @@ function sanitizeHistory(raw) {
       id: String(m.id || '').slice(0, 32),
       date: String(m.date || '').slice(0, 24),
       mode: m.mode === 'coop' ? 'coop' : 'solo',
-      map: m.map === 'citadelle' ? 'citadelle' : 'strasbourg',
+      map: 'strasbourg',
       round: clampInt(m.round, 0, 999),
       kills: clampInt(m.kills, 0, 1e5),
       headshots: clampInt(m.headshots, 0, 1e5),
@@ -274,15 +272,13 @@ function mergeProfile(base, incoming) {
   const pa = sanitizeExtraProfile(base?.profile);
   const pb = sanitizeExtraProfile(incoming?.profile);
   const mapStats = defaultMapStats();
-  for (const k of ['strasbourg', 'citadelle']) {
-    mapStats[k] = {
-      bestRound: Math.max(pa.mapStats[k].bestRound, pb.mapStats[k].bestRound),
-      kills: Math.max(pa.mapStats[k].kills, pb.mapStats[k].kills),
-      games: Math.max(pa.mapStats[k].games, pb.mapStats[k].games),
-      victories: Math.max(pa.mapStats[k].victories, pb.mapStats[k].victories),
-    };
-    mapStats[k].victories = Math.min(mapStats[k].victories, mapStats[k].games);
-  }
+  mapStats.strasbourg = {
+    bestRound: Math.max(pa.mapStats.strasbourg.bestRound, pb.mapStats.strasbourg.bestRound),
+    kills: Math.max(pa.mapStats.strasbourg.kills, pb.mapStats.strasbourg.kills),
+    games: Math.max(pa.mapStats.strasbourg.games, pb.mapStats.strasbourg.games),
+    victories: Math.max(pa.mapStats.strasbourg.victories, pb.mapStats.strasbourg.victories),
+  };
+  mapStats.strasbourg.victories = Math.min(mapStats.strasbourg.victories, mapStats.strasbourg.games);
 
   // Keep the newer customization/settings payload by timestamp
   const useIncomingPrefs = pb.prefsUpdatedAt >= pa.prefsUpdatedAt && (incoming?.profile != null);

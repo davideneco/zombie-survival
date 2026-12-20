@@ -20,63 +20,9 @@ export const MAPS = {
     badge: 'GRANDE MAP',
     desc: '27 quartiers, tramway, TGV, cathédrale & boss final',
   },
-  citadelle: {
-    id: 'citadelle',
-    hidden: true,
-    name: 'Besançon — Citadelle & La Boucle',
-    short: 'Citadelle & La Boucle',
-    badge: 'BOUCLE COMPLÈTE',
-    desc: 'Citadelle Vauban, sous-sols & toute la Boucle du Doubs (18 zones : Cathédrale, Porte Noire, Granvelle, Beaux-Arts, Gare d’Eau & ponts du Doubs)',
-  },
 };
 
-function resolveCurrentMap() {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      const saved = localStorage.getItem('zombie_map');
-      if (saved && saved !== 'strasbourg') localStorage.setItem('zombie_map', 'strasbourg');
-    }
-  } catch {}
-  return 'strasbourg';
-}
-
-export const CURRENT_MAP = resolveCurrentMap();
-
-export const CITADELLE_SECTOR = {
-  maxDist: 105,
-  basePrice: 750,
-  priceStep: 250,
-  zones: [
-    // Zone 0 : départ devant le Pavillon du Front Saint-Étienne
-    { name: 'Front Saint-Étienne', start: true, seed: { x: -120, z: -195 }, items: ['station', 'wall:m1911', 'wall:shotgun', 'wall:smg', 'perk:quickrevive', 'box', 'nvg'] },
-    // Zone 1 : aile ouest & Caserne
-    { name: 'Caserne Ouest', seed: { x: -115, z: -110 }, doorPrice: 750, items: ['station', 'wall:mp5', 'wall:arex', 'perk:staminup', 'box'] },
-    // Zone 2 : grande esplanade ouverte devant le Front Royal
-    { name: 'Esplanade du Front Royal', seed: { x: -30, z: -90 }, doorPrice: 750, items: ['station', 'wall:famas', 'wall:shotgun', 'perk:speedcola', 'perk:deadshot', 'box'] },
-    // Zone 3 : porte fortifiée & fossé du Front Royal
-    { name: 'Front Royal', seed: { x: 45, z: -15 }, doorPrice: 1000, items: ['station', 'wall:ak47', 'wall:p90', 'perk:doubletap', 'perk:bandolier', 'box', 'nvg'] },
-    // Zone 4 : Cour d'Honneur Nord (Cadets & Poudrière)
-    { name: "Cour d'Honneur Nord", seed: { x: 80, z: 48 }, doorPrice: 1250, items: ['station', 'wall:rifle', 'wall:scar', 'perk:juggernog', 'perk:mulekick', 'box'] },
-    // Zone 5 : Cour d'Honneur Sud (Grand Puits & Chapelle Saint-Étienne)
-    { name: "Cour d'Honneur Sud", seed: { x: 64, z: 98 }, doorPrice: 1250, items: ['station', 'wall:lmg', 'wall:saiga', 'perk:phdflopper', 'perk:electriccherry', 'box'] },
-    // Zone 6 : Front de Secours & Bastion du Roi
-    { name: 'Front de Secours', seed: { x: 135, z: 180 }, doorPrice: 1500, items: ['station', 'wall:m249', 'wall:svd', 'perk:stronghold', 'perk:widowswine', 'box', 'nvg'] },
-    // Zone 7 : Jardins & Bastion de la Reine
-    { name: 'Bastion de la Reine', seed: { x: 105, z: 210 }, doorPrice: 1500, items: ['station', 'wall:deagle', 'wall:barrett', 'wall:mg42', 'perk:dyingwish', 'perk:vultureaid', 'box'] },
-    // Zones 8 & 9 : Sous-sols voûtés de la Citadelle (y = -4.2 m)
-    { name: 'Casemates du Front Royal', pocket: 'basement', isolatedRnd: true, doorPrice: 1250, items: ['station', 'wall:crossbow', 'wall:m79', 'perk:tombstone', 'box', 'nvg'] },
-    { name: "Souterrains de l'Arsenal", pocket: 'basement', isolatedRnd: true, doorPrice: 1500, items: ['pap', 'station', 'wall:magnum', 'wall:sniper', 'perk:deathperception', 'box'] },
-    // Zones 10–17 : Toute la Boucle historique de Besançon en contrebas (y = 0 -> -16 m, délimitée par le Doubs & ses ponts)
-    { name: 'Montée de la Citadelle', downtown: true, seed: { x: -153, z: -295 }, doorPrice: 1000, items: ['station', 'wall:mp5', 'wall:famas', 'perk:staminup'] },
-    { name: 'Quartier Saint-Jean & Rivotte', downtown: true, seed: { x: -180, z: -409 }, doorPrice: 1250, items: ['station', 'wall:ak47', 'wall:saiga', 'perk:juggernog', 'perk:speedcola', 'box'] },
-    { name: 'Porte Noire & Square Castan', downtown: true, seed: { x: -268, z: -486 }, doorPrice: 1500, items: ['station', 'wall:scar', 'wall:p90', 'perk:doubletap', 'perk:electriccherry', 'box', 'nvg'] },
-    { name: 'Place Granvelle & Musée du Temps', downtown: true, seed: { x: -542, z: -585 }, doorPrice: 1500, items: ['pap', 'station', 'wall:m249', 'wall:barrett', 'perk:dyingwish', 'perk:phdflopper', 'box'] },
-    { name: 'Grande Rue & Place du 8-Septembre', downtown: true, seed: { x: -710, z: -840 }, doorPrice: 1750, items: ['station', 'wall:rifle', 'wall:svd', 'perk:bandolier', 'perk:stronghold', 'box'] },
-    { name: 'Beaux-Arts & Pont Battant', downtown: true, seed: { x: -830, z: -1080 }, doorPrice: 1750, items: ['station', 'wall:magnum', 'wall:mg42', 'perk:deadshot', 'perk:mulekick', 'box', 'nvg'] },
-    { name: 'Quai Veil-Picard & Pont Canot', downtown: true, seed: { x: -1040, z: -640 }, doorPrice: 1750, items: ['station', 'wall:deagle', 'wall:lmg', 'perk:quickrevive', 'perk:widowswine', 'box'] },
-    { name: "Parc de la Gare d'Eau & Chamars", downtown: true, seed: { x: -1080, z: -340 }, doorPrice: 2000, items: ['pap', 'station', 'wall:crossbow', 'wall:m79', 'perk:vultureaid', 'perk:tombstone', 'box'] },
-  ],
-};
+export const CURRENT_MAP = 'strasbourg';
 
 export const STRASBOURG_SECTOR = {
   maxDist: 95,        // rayon d'une zone d'origine (m, en distance de marche) ; les zones `outer` n'ont pas de limite
@@ -140,7 +86,7 @@ export const STRASBOURG_SECTOR = {
 
 export const CONFIG = {
   map: CURRENT_MAP,
-  startHint: CURRENT_MAP === 'citadelle' ? { x: -120, z: -195 } : { x: 4.3, z: -35.7 },
+  startHint: { x: 4.3, z: -35.7 },
 
   // Strasbourg facade grammar (archStyle.js classifies each building, architecture.js builds the style). Purely visual: collision, nav, zones and
   // items stay on the footprints, and the world `rnd` stream is replayed exactly (architecture.js legacyDraws), so nothing placed after the buildings moves.
@@ -168,14 +114,7 @@ export const CONFIG = {
     // dormers: maxPerRoof caps the triangles per roof; lit = share of glowing dormers; dormerDepth = how far the dormer body stands out of the slope (m)
     dormers: { maxPerRoof: 24, lit: 0.12, dormerDepth: 0.9, mansardW: 1.0 },
   },
-  spawnPoints: CURRENT_MAP === 'citadelle' ? [
-    { x: -120.0, z: -195.0, yaw: -2.8, name: 'Parvis Front Saint-Étienne', zone: 'Front Saint-Étienne' },
-    { x: -30.0, z: -90.0, yaw: -2.5, name: 'Esplanade du Front Royal', zone: 'Esplanade du Front Royal' },
-    { x: 76.0, z: 48.0, yaw: -1.4, name: "Cour d'Honneur Nord", zone: "Cour d'Honneur Nord" },
-    { x: 64.0, z: 92.0, yaw: -2.4, name: "Cour d'Honneur Sud", zone: "Cour d'Honneur Sud" },
-    { x: -180.0, z: -409.0, yaw: 1.5, name: 'Cathédrale Saint-Jean (Centre-Ville)', zone: 'Quartier Saint-Jean' },
-    { x: -542.0, z: -585.0, yaw: -0.9, name: 'Place Granvelle (Centre-Ville)', zone: 'Place Victor-Hugo & Granvelle' },
-  ] : [
+  spawnPoints: [
     { x: -0.6, z: -30.9, yaw: 0, name: 'Place du Marché-Neuf', zone: 'Marché-Neuf' },
     { x: -195.0, z: -142.0, yaw: 1.57, name: 'Place Kléber', zone: 'Place Kléber' },
     { x: -22.0, z: 72.0, yaw: 0, name: 'Place Gutenberg', zone: 'Place Gutenberg' },
@@ -189,19 +128,10 @@ export const CONFIG = {
   gareSpawn: { name: 'Gare Centrale — Quai 1', zone: 'Quais', area: 'gare' },
   // Default start (v0.81.0, lobby option « Départ ») : 'intro' (the train ride into the station, src/intro.js), 'gare' (quai 1 directly) or
   // 'classic' (a random spot of the Grande Île). The player's last choice is remembered locally ; ?debug alone keeps the classic start.
-  start: CURRENT_MAP === 'citadelle' ? 'classic' : 'intro',
-  cityHint: CURRENT_MAP === 'citadelle' ? { x: 90, z: 45 } : { x: -199, z: -145 },
+  start: 'intro',
+  cityHint: { x: -199, z: -145 },
   breaches: 3,
-  sector: CURRENT_MAP === 'citadelle' ? CITADELLE_SECTOR : STRASBOURG_SECTOR,
-  citadelle: {
-    dataUrl: '/data/citadelle.json',
-    basementY: -4.2,
-    ceilY: -0.45,
-    stairWidth: 3.4,
-    rampartH: 7.5,
-    downtownY: -16.0,
-    waterY: -17.4,
-  },
+  sector: STRASBOURG_SECTOR,
 
 
   player: {
@@ -406,10 +336,10 @@ export const CONFIG = {
   // stair, a central corridor, rooms and (top floor) a dead-end "last stand" room. Metres. Picked deterministically (no rnd): the best-fitting
   // building within pickRadius of the zone seed, at least minSpacing from the others. Footprint limits apply to the inset outline / oriented box.
   keyBuildings: {
-    perZone: 1, twoIn: ['Place Kléber', 'Place Gutenberg', 'Grandes Arcades', 'Petite France', "Grand'Rue", 'Ancienne Douane', 'Temple-Neuf', "Cour d'Honneur Nord", "Cour d'Honneur Sud"], // zones that get a second key building
+    perZone: 1, twoIn: ['Place Kléber', 'Place Gutenberg', 'Grandes Arcades', 'Petite France', "Grand'Rue", 'Ancienne Douane', 'Temple-Neuf'], // zones that get a second key building
     exclude: ['Intérieur de la Cathédrale'],  // zone names without key building (every `pocket` zone is skipped as well)
-    pickRadius: 70, minSpacing: CURRENT_MAP === 'citadelle' ? 32 : 40,
-    minArea: 100, maxArea: CURRENT_MAP === 'citadelle' ? 850 : 700, targetArea: 380, minWidth: 8.5, minLength: 15, minRect: 0.7, // area fit score peaks at targetArea
+    pickRadius: 70, minSpacing: 40,
+    minArea: 100, maxArea: 700, targetArea: 380, minWidth: 8.5, minLength: 15, minRect: 0.7, // area fit score peaks at targetArea
     maxUpper: 2, groundStorey: 4.2, storey: 3.25, ceiling: 3.0, // floor k is at groundStorey + storey * (k - 1); matches the facade storeys
     // Dog-leg stair: two lanes of `lane` m with a `divider` wall between them, a landing of `landing` m at the turn, flights of `run` m, an access
     // strip of `strip` m (floor level, in front of the flights). The corridor has the width of the shaft (2 x lane + divider).
@@ -448,7 +378,7 @@ export const CONFIG = {
   barrels: { perKeyBuilding: 2, r: 0.32, h: 0.95, radius: 5, damage: 1000, playerDamage: 40, chain: true, chainDelay: 0.25 },
   // Relief du terrain (v0.74.0, terrain.js). Mètres. undulation : amplitude de l'ondulation douce des rues et places (échelles wave1 / wave2 en m) ;
   // bank : profondeur des berges à l'eau (l'eau est posée à -bank) sur bankReach m ; parvis : surélévation de la place devant la cathédrale.
-  terrain: { enabled: CURRENT_MAP === 'strasbourg', undulation: 0.3, wave1: 90, wave2: 35, bank: 0.6, bankReach: 10, parvis: { x: 110, z: 36, h: 0.4, r: 22, edge: 12 }, groundEdge: 5 },
+  terrain: { enabled: true, undulation: 0.3, wave1: 90, wave2: 35, bank: 0.6, bankReach: 10, parvis: { x: 110, z: 36, h: 0.4, r: 22, edge: 12 }, groundEdge: 5 },
   // Cycle jour / nuit (v0.71.0 ; summit.js). Réglage du joueur : Options > « Cycle jour / nuit » (auto, toujours nuit, toujours jour).
   // En auto la nuit (ciel k sous nightBelowK) les zombies ont nightZombieHealth x de vie à leur apparition. L'Aube de la finale reprend la main sur le ciel ;
   // ensuite la Nuit éternelle fige la nuit.
@@ -952,7 +882,7 @@ export const CONFIG = {
   // The train abscissa s(τ) is a pure function of the intro clock τ (s) : the speed profile below is integrated exactly (linear speed between
   // the keys) and the stop lands on the parked position (CONFIG.train.park). The host owns τ (tn_sync twice a second) ; clients follow.
   intro: {
-    enabled: CURRENT_MAP === 'strasbourg',
+    enabled: true,
     // [τ s, speed m/s] : 144 km/h along the approach (0..32 s), braking past red signals for derailed wreck (32..42 s),
     // 15 km/h during window siege (42..84 s), accelerating to 58 km/h during roof/gangway assault (84..116 s), stop at Gare Quai 1 at 135 s (2 min 15 s, ~2.27 km)
     profile: [[0, 40.0], [32, 40.0], [42, 4.2], [84, 4.2], [96, 16.0], [116, 16.0], [135, 0]],

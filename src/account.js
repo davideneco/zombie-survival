@@ -1,7 +1,7 @@
 // Système de compte hybride (Neon PostgreSQL /api/account/* + double miroir localStorage),
 // suivi de carrière multi-cartes, personnalisation du profil, synchro des réglages/touches
 // et sauvegarde portable (.json + code ZS1:).
-import { CONFIG, CURRENT_MAP } from './config.js';
+import { CONFIG } from './config.js';
 import { CHARACTERS, charStatsOf, isCharUnlocked } from './characters.js';
 
 const STORAGE_KEY = 'zombie_account_v1';
@@ -26,7 +26,6 @@ function defaultStats() {
 function defaultMapStats() {
   return {
     strasbourg: { bestRound: 0, kills: 0, games: 0, victories: 0 },
-    citadelle: { bestRound: 0, kills: 0, games: 0, victories: 0 },
   };
 }
 
@@ -34,7 +33,7 @@ function defaultProfile() {
   return {
     bio: '',
     emblem: 'auto',
-    favMap: CURRENT_MAP === 'citadelle' ? 'citadelle' : 'strasbourg',
+    favMap: 'strasbourg',
     trophies: 0,
     mapStats: defaultMapStats(),
     settings: null,
@@ -55,16 +54,15 @@ function cleanStats(raw) {
 function cleanMapStats(raw) {
   const out = defaultMapStats();
   if (!raw || typeof raw !== 'object') return out;
-  for (const k of ['strasbourg', 'citadelle']) {
-    const m = raw[k];
-    if (!m || typeof m !== 'object') continue;
-    out[k] = {
+  const m = raw.strasbourg;
+  if (m && typeof m === 'object') {
+    out.strasbourg = {
       bestRound: Math.max(0, Math.floor(Number(m.bestRound) || 0)),
       kills: Math.max(0, Math.floor(Number(m.kills) || 0)),
       games: Math.max(0, Math.floor(Number(m.games) || 0)),
       victories: Math.max(0, Math.floor(Number(m.victories) || 0)),
     };
-    out[k].victories = Math.min(out[k].victories, out[k].games);
+    out.strasbourg.victories = Math.min(out.strasbourg.victories, out.strasbourg.games);
   }
   return out;
 }
@@ -75,7 +73,7 @@ function cleanProfile(raw) {
   return {
     bio: String(raw.bio || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 80),
     emblem: EMBLEMS.includes(raw.emblem) ? raw.emblem : 'auto',
-    favMap: raw.favMap === 'citadelle' ? 'citadelle' : 'strasbourg',
+    favMap: 'strasbourg',
     trophies: Math.max(0, Math.floor(Number(raw.trophies) || 0)),
     mapStats: cleanMapStats(raw.mapStats),
     settings: raw.settings && typeof raw.settings === 'object' ? { ...raw.settings } : null,
@@ -185,15 +183,13 @@ function mergeLocalAndServer(local, remote) {
   const pa = cleanProfile(local?.profile);
   const pb = cleanProfile(remote?.profile);
   const mapStats = defaultMapStats();
-  for (const k of ['strasbourg', 'citadelle']) {
-    mapStats[k] = {
-      bestRound: Math.max(pa.mapStats[k].bestRound, pb.mapStats[k].bestRound),
-      kills: Math.max(pa.mapStats[k].kills, pb.mapStats[k].kills),
-      games: Math.max(pa.mapStats[k].games, pb.mapStats[k].games),
-      victories: Math.max(pa.mapStats[k].victories, pb.mapStats[k].victories),
-    };
-    mapStats[k].victories = Math.min(mapStats[k].victories, mapStats[k].games);
-  }
+  mapStats.strasbourg = {
+    bestRound: Math.max(pa.mapStats.strasbourg.bestRound, pb.mapStats.strasbourg.bestRound),
+    kills: Math.max(pa.mapStats.strasbourg.kills, pb.mapStats.strasbourg.kills),
+    games: Math.max(pa.mapStats.strasbourg.games, pb.mapStats.strasbourg.games),
+    victories: Math.max(pa.mapStats.strasbourg.victories, pb.mapStats.strasbourg.victories),
+  };
+  mapStats.strasbourg.victories = Math.min(mapStats.strasbourg.victories, mapStats.strasbourg.games);
   const useRemotePrefs = pb.prefsUpdatedAt > pa.prefsUpdatedAt;
   const profile = {
     bio: useRemotePrefs ? pb.bio : (pa.bio || pb.bio),
@@ -252,7 +248,7 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
     if (curSettings) state.profile.settings = curSettings;
     if (curKeys) state.profile.keybinds = curKeys;
     state.profile.trophies = Math.max(state.profile.trophies || 0, readLocalTrophies());
-    state.profile.favMap = CURRENT_MAP === 'citadelle' ? 'citadelle' : 'strasbourg';
+    state.profile.favMap = 'strasbourg';
     if (bumpTs) state.profile.prefsUpdatedAt = Date.now();
   }
 
@@ -465,7 +461,7 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
       if (!session.active) account.beginSession();
       const n = Math.max(1, count | 0);
       state.stats.kills += n;
-      const ms = state.profile.mapStats[CURRENT_MAP === 'citadelle' ? 'citadelle' : 'strasbourg'];
+      const ms = state.profile.mapStats.strasbourg;
       if (ms) ms.kills += n;
       if (head) state.stats.headshots += 1;
       const xp = boss
@@ -479,7 +475,7 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
       if (r <= 0) return;
       if (!session.active) account.beginSession();
       if (r > state.stats.bestRound) state.stats.bestRound = r;
-      const ms = state.profile.mapStats[CURRENT_MAP === 'citadelle' ? 'citadelle' : 'strasbourg'];
+      const ms = state.profile.mapStats.strasbourg;
       if (ms && r > ms.bestRound) ms.bestRound = r;
       const cleared = r - 1;
       if (cleared > 0 && cleared > session.lastRoundAwarded) {
@@ -502,8 +498,8 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
       if (!session.active) account.beginSession();
       session.finished = true;
 
-      const mapKey = CURRENT_MAP === 'citadelle' ? 'citadelle' : 'strasbourg';
-      const ms = state.profile.mapStats[mapKey];
+      const mapKey = 'strasbourg';
+      const ms = state.profile.mapStats.strasbourg;
       if (victory) {
         state.stats.victories += 1;
         if (ms) ms.victories += 1;
@@ -877,7 +873,7 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
           <tbody>
             ${state.history.slice(0, 8).map((m) => {
               const d = m.date ? m.date.slice(5, 16).replace('T', ' ') : '—';
-              const mapLabel = m.map === 'citadelle' ? '🏰 Besançon' : '⛪ Strasbourg';
+              const mapLabel = '⛪ Strasbourg';
               const resBadge = m.victory
                 ? '<span class="acc-res win">VICTOIRE</span>'
                 : '<span class="acc-res loss">ÉLIMINÉ</span>';
@@ -1083,7 +1079,7 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
             <div class="acc-emblem" style="border-color:${info.rank.color}88">${currentEmblem(info)}</div>
             <div>
               <div class="acc-head-name">${esc(displayName)} <span class="acc-mode-tag">${modeTag}</span> ${syncBadgeHtml()}</div>
-              <div class="acc-head-sub">Niv. ${info.level} · ${esc(info.rank.name)} · Carrière Strasbourg &amp; Besançon</div>
+              <div class="acc-head-sub">Niv. ${info.level} · ${esc(info.rank.name)} · Carrière Strasbourg</div>
             </div>
           </div>
           <button type="button" class="acc-close" id="btnAccClose" title="Fermer (Échap)">✕</button>
