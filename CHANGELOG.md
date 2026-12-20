@@ -2,6 +2,11 @@
 
 Chaque changement est poussé sur `main` (déploiement Render) avec un nouveau numéro de version et sa description ici.
 
+## v0.124.0 (2026-12-20)
+- **Découpage du bundle JS (`vite.config.js`)** : séparation en 6 chunks mis en cache indépendamment (`three-core` `688 Ko`, `three-addons` `76 Ko`, `vendor` `154 Ko`, `vehicles` `82 Ko`, `world-systems` `720 Ko`, et `index` réduit de `2,4 Mo` → **`692 Ko`** / `243 Ko` gzip), zéro avertissement de taille ni de dépendance circulaire au build.
+- **Blocage de l'eau dans Krutenau (`src/district/index.js`)** : les polygones d'eau issus des tuiles OSM bloquent désormais la collision et la grille de navigation 1 m (tout en ignorant tout polygone recouvrant un point d'arrivée de pont).
+- Vérifié : `npx vite build` sans avertissement (132 modules, 7,9 s) et `npm run audit -- --map strasbourg` (**code `0`**, **252 draw calls ≤ 300**, **667k triangles ≤ 1,5 M**, **60 shaders ≤ 60**, **388,5 Mo heap ≤ 400 Mo**, **0,6 ms médiane**, **0 fuite / 0 contournement / 0 erreur console**). Non vérifié : traversée manuelle des quais de Krutenau dans un navigateur avec rendu matériel.
+
 ## v0.123.0 (2026-12-20)
 - **Finitions / camouflages d'armes dans l'Atelier `[T]`** (`src/config.js`, `src/weaponDisplay.js`, `src/player.js`, `src/gunsmith.js`) : 7 finitions déblocables par les statistiques de carrière (**Standard**, **Désert**, **Carbone**, **Cobalt**, **Cramoisi**, **Or royal**, **Émeraude** — `0` nouveau shader), prévisualisables au survol sur la platine 3D, appliquées en 1re personne (avec conservation des reflets Pack-a-Punch) et sauvegardées dans le profil / Neon PostgreSQL.
 - **10 Succès & Trophées** (`src/config.js`, `src/account.js`, `server/accounts.mjs`) : *Premier sang*, *Chasseur de têtes*, *Survivant*, *Vétéran*, *Increvable*, *Exterminateur*, *Équipe soudée*, *Banquier*, *Armurier* et *Évasion*, avec toast de déblocage en partie, grille dédiée dans `PROFIL & CARRIÈRE` et synchronisation `profile.achievements` / `profile.trophies` sur Neon (fusion par union sans perte).

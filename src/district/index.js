@@ -59,6 +59,16 @@ export function buildKrutenau(ctx) {
   const blds = data.buildings.filter((p) => { let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity; for (const [x, z] of p) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); } return x1 >= R.x0 - 2 && x0 <= R.x1 + 2 && z1 >= R.z0 - 2 && z0 <= R.z1 + 2; });
   for (const p of blds) for (let i = 0; i < p.length; i++) { const [ax, az] = p[i], [bx, bz] = p[(i + 1) % p.length]; if (Math.hypot(bx - ax, bz - az) > 0.05) collision.addSegment(ax, az, bx, bz); }
   for (const [x, z] of data.trees) collision.addCircle(x, z, 0.3);
+  const entryPts = [D.entry, ...(D.gates || []).map((g) => g.entry)].filter(Boolean);
+  const waterPolys = (data.water || []).map((w) => w.pts).filter((p) => Array.isArray(p) && p.length >= 3);
+  for (const p of waterPolys) {
+    // Skip any water polygon overlapping a bridge arrival point so the player is never trapped
+    if (entryPts.some((e) => pointIn(p, e.x, e.z))) continue;
+    for (let i = 0; i < p.length; i++) {
+      const [ax, az] = p[i], [bx, bz] = p[(i + 1) % p.length];
+      if (Math.hypot(bx - ax, bz - az) > 0.05) collision.addSegment(ax, az, bx, bz);
+    }
+  }
   collision.addBounds(R);
 
   // ---------------------------------------------------------------- 1 m grid: blocked cells, clearance, the main walkable component
@@ -73,6 +83,11 @@ export function buildKrutenau(ctx) {
       const [ax, az] = p[k], [bx, bz] = p[(k + 1) % p.length];
       for (let j = cz(Math.min(az, bz) - 1); j <= cz(Math.max(az, bz) + 1); j++) for (let i = cx(Math.min(ax, bx) - 1); i <= cx(Math.max(ax, bx) + 1); i++) if (distSeg(wx(i), wz(j), ax, az, bx, bz) < 0.8) mark(i, j);
     }
+  }
+  for (const p of waterPolys) {
+    if (entryPts.some((e) => pointIn(p, e.x, e.z))) continue;
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity; for (const [x, z] of p) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
+    for (let j = Math.max(0, cz(z0) - 1); j <= Math.min(nz - 1, cz(z1) + 1); j++) for (let i = Math.max(0, cx(x0) - 1); i <= Math.min(nx - 1, cx(x1) + 1); i++) if (pointIn(p, wx(i), wz(j))) blocked[j * nx + i] = 1;
   }
   for (const [x, z] of data.trees) for (let j = cz(z - 1); j <= cz(z + 1); j++) for (let i = cx(x - 1); i <= cx(x + 1); i++) if (Math.hypot(wx(i) - x, wz(j) - z) < 1) mark(i, j);
   // set dressing: wrecks along the kerb and the checkpoint at the bridge head; their footprints are blocked cells too (items, spawns and the components avoid them)

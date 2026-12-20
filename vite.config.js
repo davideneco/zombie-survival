@@ -19,7 +19,29 @@ const multiplayer = () => ({
 
 export default {
   define: { __GAME_VERSION__: JSON.stringify(GAME_VERSION) },
-  build: { target: "esnext" },
+  build: {
+    target: 'esnext',
+    chunkSizeWarningLimit: 800,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/three/examples/')) return 'three-addons';
+          if (id.includes('node_modules/three/')) return 'three-core';
+          if (id.includes('node_modules/')) return 'vendor';
+          if (id.includes('/src/vehicle')) return 'vehicles';
+          if (
+            id.includes('/src/cath/') ||
+            id.includes('/src/gare/') ||
+            id.includes('/src/district/') ||
+            id.includes('/src/train') ||
+            id.includes('/src/ride') ||
+            id.includes('/src/tram') ||
+            id.includes('/src/transfer')
+          ) return 'world-systems';
+        },
+      },
+    },
+  },
   esbuild: { target: "esnext" },
   optimizeDeps: { esbuildOptions: { target: "esnext" } },
   plugins: [multiplayer()],
