@@ -45,10 +45,14 @@ AUDIT_JS = r"""async () => {
   const { nx, nz, cell } = nav;
   const idx = (ix, iz) => iz * nx + ix;
 
-  // 0. Measure spawn-frame render perf stats BEFORE debug door-opening mutates scene visibility
+  // 0. Measure steady spawn-frame render perf stats (real shadow-updated frame) BEFORE debug door-opening mutates scene visibility
   await new Promise((res) => { let n = 0; const f = () => (++n >= 4 ? res() : requestAnimationFrame(f)); requestAnimationFrame(f); });
-  window.gc?.();
   const r = game.renderer, info = r.info;
+  if (game.gfx?.render) {
+    r.shadowMap.needsUpdate = true;
+    game.gfx.render();
+  }
+  window.gc?.();
   const perfCalls = info.render.calls;
   const perfTriangles = info.render.triangles;
   const perfPrograms = info.programs?.length ?? null;

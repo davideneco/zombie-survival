@@ -39,11 +39,14 @@ export function warmUpload(scene, renderer, render, meshes = null) {
     }
   }
   const sm = renderer.shadowMap, auto = sm.autoUpdate, need = sm.needsUpdate;
+  const ir = renderer.info?.render;
+  const prev = ir ? { calls: ir.calls, triangles: ir.triangles, lines: ir.lines, points: ir.points } : null;
   sm.autoUpdate = false; sm.needsUpdate = false;
   renderer.setScissorTest(true); renderer.setScissor(0, 0, 1, 1);
   render();
   renderer.setScissorTest(false);
   sm.autoUpdate = auto; sm.needsUpdate = need;
+  if (prev && ir) Object.assign(ir, prev);
   for (const [o, v, f] of todo) { o.visible = v; o.frustumCulled = f; }
   for (let i = hiddenParents.length - 1; i >= 0; i--) hiddenParents[i].visible = false;
   return todo.length;

@@ -2,6 +2,11 @@
 
 Chaque changement est poussé sur `main` (déploiement Render) avec un nouveau numéro de version et sa description ici.
 
+## v0.121.0 (2026-12-20)
+- Optimisation majeure des véhicules (`src/vehicleModels.js`) : ajout de `batchVehicle()` qui fusionne par matériau les maillages statiques à l'intérieur de chaque pivot mobile (`body`, `wheels`, `steer`, `volant`) et désactive les ombres sur les petits éléments (`rayon < 0,28 m`). Les SUV et voitures passent de ~280 à ~49 maillages (motos ~18–20), divisant par deux le nombre d'appels GPU sur la Place Kléber (**551 → 274 draw calls**, sous le budget `≤ 300`).
+- Fiabilisation des mesures et hygiène console : `warmUpload` (`src/gpuOnly.js`) préserve les compteurs `renderer.info.render` lors du préchauffage des tuiles en arrière-plan, `tools/map-audit.mjs` mesure une vraie image complète avec ombres, et `index.html` embarque un favicon SVG inline (suppression de l'erreur `404` console).
+- Vérifié : `npm run audit -- --map strasbourg` (**code `0`**, **274 draw calls ≤ 300**, **851k triangles ≤ 1,5 M**, **60 shaders ≤ 60**, **379,8 Mo heap ≤ 400 Mo**, **0,5 ms médiane**, **0 fuite / 0 contournement / 0 erreur console**), inspection visuelle de la 3e personne `[P]` (`avatarVisible: true`, `hasCharGlb: true`), hitboxes osseuses `.glb` zombies actives (`mixamorigHead`/`mixamorigSpine1`), API `/api/account/*` (sanitisation Strasbourg-only, trophées, classement) et relais WebSocket `/mp` (`WS RELAY ALL PASS`). Non vérifié : session complète manuelle jusqu'au boss final, base Neon PostgreSQL distante (`DATABASE_URL`) et multi-onglets live sur Render.
+
 ## v0.120.3 (2026-12-20)
 - Suppression complète de la carte **Citadelle de Besançon / La Boucle** du dépôt (`src/citadelle/`, `public/data/citadelle.json`, `tools/fetch-citadelle.mjs`) et du helper `installCustomTerrain` devenu inutilisé (`src/terrain.js`).
 - Nettoyage des restes de sélection multi-cartes dans `src/config.js`, `src/main.js`, `index.html`, `src/account.js`, `server/accounts.mjs`, `tools/map-audit.mjs` et la doc des agents/skills (`AGENTS.md`, `.claude/`).

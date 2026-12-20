@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { merge } from './props.js';
 import { reflective } from './envmap.js';
 
@@ -65,6 +66,113 @@ function wheel(R, tireR, width, rimMat) {
 function finish(group) {
   group.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   return group;
+}
+
+// Merge static child meshes by material inside each moving pivot (root, body, wheels, steering, volant) so a parked car/SUV
+// draws in ~15 calls instead of ~280 (and casts shadows in ~10 instead of ~270) with identical PBR materials and animations.
+const _invPivot = new THREE.Matrix4();
+const _relMat = new THREE.Matrix4();
+function batchVehicle(model) {
+  const root = model.group;
+  if (!root) return model;
+  root.updateMatrixWorld(true);
+  const pivots = [...new Set([
+    root, model.body, model.steer, model.steerLeft, model.steerRight, model.volant,
+    ...(model.wheels || []),
+  ].filter(Boolean))];
+  const pivotSet = new Set(pivots);
+  const keepSet = new Set([
+    model.tail, model.lamp,
+    ...(model.headlights || []),
+    ...(model.brakeLights || []),
+    ...(model.reverseLights || []),
+  ].filter(Boolean));
+
+  for (const pivot of pivots) {
+    const buckets = new Map();
+    const toRemove = [];
+    const visit = (node) => {
+      for (const ch of node.children) {
+        if (pivotSet.has(ch)) continue;
+        if (keepSet.has(ch) || ch.isLight) continue;
+        if (ch.isMesh && !ch.isInstancedMesh && !Array.isArray(ch.material) && ch.geometry?.attributes?.position) {
+          const mat = ch.material;
+          const hasUv = !!ch.geometry.attributes.uv;
+          const hasCol = !!ch.geometry.attributes.color;
+          const key = `${mat.uuid}|${hasUv ? 1 : 0}|${hasCol ? 1 : 0}`;
+          let b = buckets.get(key);
+          if (!b) { b = { mat, hasUv, hasCol, list: [] }; buckets.set(key, b); }
+          b.list.push(ch);
+          toRemove.push(ch);
+        }
+        visit(ch);
+      }
+    };
+    visit(pivot);
+
+    _invPivot.copy(pivot.matrixWorld).invert();
+    let mergedAny = false;
+    for (const b of buckets.values()) {
+      if (b.list.length < 2) {
+        // Keep single mesh as-is (skip removing it)
+        const idx = toRemove.indexOf(b.list[0]);
+        if (idx >= 0) toRemove.splice(idx, 1);
+        continue;
+      }
+      const geos = [];
+      for (const m of b.list) {
+        let g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+        if (!g.attributes.normal) g.computeVertexNormals();
+        _relMat.multiplyMatrices(_invPivot, m.matrixWorld);
+        g.applyMatrix4(_relMat);
+        for (const attr of Object.keys(g.attributes)) {
+          if (attr !== 'position' && attr !== 'normal' && !(b.hasUv && attr === 'uv') && !(b.hasCol && attr === 'color')) {
+            g.deleteAttribute(attr);
+          }
+        }
+        geos.push(g);
+      }
+      const merged = mergeGeometries(geos, false);
+      for (const g of geos) g.dispose();
+      if (!merged) {
+        // Fallback: keep originals untouched
+        for (const m of b.list) {
+          const idx = toRemove.indexOf(m);
+          if (idx >= 0) toRemove.splice(idx, 1);
+        }
+        continue;
+      }
+      merged.computeBoundingSphere();
+      const mesh = new THREE.Mesh(merged, b.mat);
+      mesh.castShadow = !b.mat.transparent && !(b.mat.emissiveIntensity > 1) && merged.boundingSphere.radius >= 0.28;
+      mesh.receiveShadow = true;
+      pivot.add(mesh);
+      mergedAny = true;
+    }
+
+    if (mergedAny) {
+      for (const m of toRemove) m.parent?.remove(m);
+      // Prune empty non-pivot wrapper Groups
+      const prune = (node) => {
+        for (const ch of [...node.children]) {
+          if (pivotSet.has(ch) || keepSet.has(ch)) continue;
+          prune(ch);
+          if (!ch.isMesh && !ch.isLight && ch.children.length === 0) node.remove(ch);
+        }
+      };
+      prune(pivot);
+    }
+    // Also skip shadow pass on small unmerged single meshes (lights, mirror glass, valves, dash trim)
+    for (const ch of pivot.children) {
+      if (ch.isMesh && !ch.isInstancedMesh && !Array.isArray(ch.material)) {
+        if (!ch.geometry.boundingSphere) ch.geometry.computeBoundingSphere();
+        if (ch.material.transparent || ch.material.emissiveIntensity > 1 || (ch.geometry.boundingSphere?.radius ?? 0) < 0.28) {
+          ch.castShadow = false;
+        }
+      }
+    }
+  }
+  return model;
 }
 
 // ---------------------------------------------------------------- MOTO : sportive monoplace, rouge et noire
@@ -953,4 +1061,10 @@ export function buildSuv(variant = 0) {
   };
 }
 
-export const BUILDERS = { moto: buildMoto, grosseMoto: buildGrosseMoto, velo: buildVelo, voiture: buildVoiture, suv: buildSuv };
+export const BUILDERS = {
+  moto: () => batchVehicle(buildMoto()),
+  grosseMoto: () => batchVehicle(buildGrosseMoto()),
+  velo: buildVelo,
+  voiture: (v) => batchVehicle(buildVoiture(v)),
+  suv: (v) => batchVehicle(buildSuv(v)),
+};
