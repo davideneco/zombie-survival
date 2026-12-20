@@ -1,7 +1,7 @@
 // Système de compte hybride (Neon PostgreSQL /api/account/* + double miroir localStorage),
 // suivi de carrière multi-cartes, personnalisation du profil, synchro des réglages/touches
 // et sauvegarde portable (.json + code ZS1:).
-import { CONFIG } from './config.js';
+import { CONFIG, ACHIEVEMENTS, WEAPON_CAMOS } from './config.js';
 import { CHARACTERS, charStatsOf, isCharUnlocked } from './characters.js';
 
 const STORAGE_KEY = 'zombie_account_v1';
@@ -34,6 +34,8 @@ function defaultProfile() {
     bio: '',
     emblem: 'auto',
     favMap: 'strasbourg',
+    weaponCamo: 'standard',
+    achievements: [],
     trophies: 0,
     mapStats: defaultMapStats(),
     settings: null,
@@ -67,6 +69,18 @@ function cleanMapStats(raw) {
   return out;
 }
 
+function cleanAchievements(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = new Set();
+  for (const id of raw.slice(0, 40)) {
+    const s = String(id || '').replace(/[^a-z0-9_]/g, '').slice(0, 24);
+    if (s) out.add(s);
+  }
+  return [...out];
+}
+
+const VALID_CAMOS = new Set(WEAPON_CAMOS.map((c) => c.id));
+
 function cleanProfile(raw) {
   const base = defaultProfile();
   if (!raw || typeof raw !== 'object') return base;
@@ -74,6 +88,8 @@ function cleanProfile(raw) {
     bio: String(raw.bio || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 80),
     emblem: EMBLEMS.includes(raw.emblem) ? raw.emblem : 'auto',
     favMap: 'strasbourg',
+    weaponCamo: VALID_CAMOS.has(raw.weaponCamo) ? raw.weaponCamo : 'standard',
+    achievements: cleanAchievements(raw.achievements),
     trophies: Math.max(0, Math.floor(Number(raw.trophies) || 0)),
     mapStats: cleanMapStats(raw.mapStats),
     settings: raw.settings && typeof raw.settings === 'object' ? { ...raw.settings } : null,
@@ -195,6 +211,8 @@ function mergeLocalAndServer(local, remote) {
     bio: useRemotePrefs ? pb.bio : (pa.bio || pb.bio),
     emblem: useRemotePrefs ? pb.emblem : (pa.emblem !== 'auto' ? pa.emblem : pb.emblem),
     favMap: useRemotePrefs ? pb.favMap : pa.favMap,
+    weaponCamo: useRemotePrefs ? pb.weaponCamo : (pa.weaponCamo || pb.weaponCamo),
+    achievements: [...new Set([...pa.achievements, ...pb.achievements])],
     trophies: Math.max(pa.trophies, pb.trophies, readLocalTrophies()),
     mapStats,
     settings: useRemotePrefs ? (pb.settings || pa.settings) : (pa.settings || pb.settings),
@@ -231,7 +249,7 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
 
   let modalOpen = false;
   let activeTab = 'profile'; // 'profile' | 'leaderboard' | 'auth'
-  let leaderboardData = { loading: false, storage: null, players: [], err: null };
+  let leaderboardData = { loading: false, storage: null, sort: 'xp', players: [], err: null };
   let authMsg = null; // { kind: 'ok'|'err'|'info', text }
   let saveTimer = null;
   let syncTimer = null;
@@ -457,6 +475,25 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
       };
     },
 
+    get stats() { return state.stats; },
+    getCamo() { return state.profile.weaponCamo || 'standard'; },
+    setCamo(camoId) {
+      if (!VALID_CAMOS.has(camoId)) return;
+      state.profile.weaponCamo = camoId;
+      state.profile.prefsUpdatedAt = Date.now();
+      scheduleSave(true);
+    },
+    unlockAchievement(id) {
+      if (!id) return false;
+      const set = new Set(state.profile.achievements || []);
+      if (set.has(id)) return false;
+      set.add(id);
+      state.profile.achievements = [...set];
+      checkAchievements();
+      scheduleSave(true);
+      return true;
+    },
+
     onKill({ count = 1, head = false, boss = false } = {}) {
       if (!session.active) account.beginSession();
       const n = Math.max(1, count | 0);
@@ -468,6 +505,7 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
         ? A.xp.bossKill
         : n * A.xp.kill + (head ? A.xp.headshotBonus : 0);
       grantXp(xp, boss ? 'Boss éliminé' : null);
+      checkAchievements();
     },
 
     onRoundReached(roundNum) {
@@ -483,6 +521,7 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
         const xp = A.xp.roundBase + A.xp.roundStep * cleared;
         grantXp(xp, `Manche ${cleared} terminée`);
       }
+      checkAchievements();
       scheduleSave(true);
     },
 
@@ -490,6 +529,7 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
       if (!session.active) account.beginSession();
       state.stats.revives += 1;
       grantXp(A.xp.revive, 'Réanimation');
+      checkAchievements();
       scheduleSave(true);
     },
 
@@ -512,6 +552,7 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
       }
       state.stats.bestRound = Math.max(state.stats.bestRound, round | 0);
       state.stats.bestPoints = Math.max(state.stats.bestPoints, points | 0);
+      checkAchievements();
       const dur = duration > 0 ? Math.floor(duration) : Math.max(1, Math.floor((Date.now() - session.startTime) / 1000));
       state.stats.timePlayed += dur;
 
@@ -799,18 +840,37 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
     },
   };
 
-  async function fetchLeaderboard() {
-    leaderboardData = { ...leaderboardData, loading: true, err: null };
+  function checkAchievements() {
+    const owned = new Set(state.profile.achievements || []);
+    let added = 0;
+    for (const a of ACHIEVEMENTS) {
+      if (owned.has(a.id)) continue;
+      if (a.check(state.stats, owned)) {
+        owned.add(a.id);
+        added++;
+        hud?.toast?.(`🏆 Succès débloqué : ${a.icon} ${a.name}`, 3200);
+        sfx?.perk?.();
+      }
+    }
+    if (added > 0) {
+      state.profile.achievements = [...owned];
+      state.profile.trophies = Math.max(state.profile.trophies || 0, owned.size);
+    }
+  }
+
+  async function fetchLeaderboard(sortOverride = null) {
+    const sort = sortOverride || leaderboardData.sort || 'xp';
+    leaderboardData = { ...leaderboardData, sort, loading: true, err: null };
     renderModal();
     try {
-      const res = await api('leaderboard', null, 'GET');
+      const res = await api(`leaderboard?sort=${encodeURIComponent(sort)}`, null, 'GET');
       if (!res.ok) {
-        leaderboardData = { loading: false, storage: null, players: [], err: 'Classement indisponible.' };
+        leaderboardData = { loading: false, storage: null, sort, players: [], err: 'Classement indisponible.' };
       } else {
-        leaderboardData = { loading: false, storage: res.data?.storage || 'json', players: res.data?.players || [], err: null };
+        leaderboardData = { loading: false, storage: res.data?.storage || 'json', sort: res.data?.sort || sort, players: res.data?.players || [], err: null };
       }
     } catch {
-      leaderboardData = { loading: false, storage: null, players: [], err: 'Serveur inaccessible.' };
+      leaderboardData = { loading: false, storage: null, sort, players: [], err: 'Serveur inaccessible.' };
     }
     renderModal();
   }
@@ -942,6 +1002,19 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
         <div class="acc-chars-strip">${charsLadderHtml}</div>
       </div>
 
+      <div class="acc-section">
+        <div class="acc-sec-title">🏆 SUCCÈS &amp; TROPHÉES (${(state.profile.achievements || []).length} / ${ACHIEVEMENTS.length})</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:6px">
+          ${ACHIEVEMENTS.map((a) => {
+            const ok = (state.profile.achievements || []).includes(a.id) || a.check(st, new Set(state.profile.achievements || []));
+            return `<div class="acc-stat" style="text-align:left;padding:7px 9px;opacity:${ok ? 1 : 0.55};border-color:${ok ? 'rgba(255,210,74,0.55)' : 'rgba(148,163,184,0.2)'}">
+              <span style="font-size:12px;color:${ok ? '#ffd24a' : '#cbd5e1'};font-weight:700">${a.icon} ${esc(a.name)}${ok ? ' ✓' : ''}</span>
+              <div style="font-size:10px;color:#94a3b8;margin-top:2px">${esc(a.desc)}</div>
+            </div>`;
+          }).join('')}
+        </div>
+      </div>
+
       <div class="acc-stats-grid">
         <div class="acc-stat"><span>MEILLEURE MANCHE</span><b>${st.bestRound}</b></div>
         <div class="acc-stat"><span>ZOMBIES ÉLIMINÉS</span><b>${st.kills.toLocaleString('fr-FR')}</b></div>
@@ -1053,11 +1126,21 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
       </tr>`;
     }).join('');
     const lbSource = leaderboardData.storage === 'neon' ? '⚡ Base Neon PostgreSQL' : '☁ Serveur actif';
+    const lbSort = leaderboardData.sort || 'xp';
+    const lbFilterBtns = [
+      ['xp', 'XP'],
+      ['bestRound', 'MANCHE MAX'],
+      ['kills', 'ÉLIM.'],
+      ['victories', 'VICTOIRES'],
+    ].map(([k, lbl]) => `<button type="button" class="btn acc-btn-sub" data-lb-sort="${k}" style="padding:3px 9px;font-size:10px;border-color:${lbSort === k ? '#ffd24a' : 'rgba(148,163,184,0.35)'};color:${lbSort === k ? '#ffd24a' : '#cbd5e1'}">${lbl}</button>`).join('');
     const leaderboardTabHtml = `
       <div class="acc-section">
-        <div class="acc-sec-title" style="display:flex;justify-content:space-between;align-items:center">
+        <div class="acc-sec-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
           <span>🏆 CLASSEMENT DES SURVIVANTS (${lbSource})</span>
-          <button type="button" class="btn acc-btn-sub" id="btnAccLbRefresh" style="padding:4px 10px;font-size:11px">↻ ACTUALISER</button>
+          <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap">
+            ${lbFilterBtns}
+            <button type="button" class="btn acc-btn-sub" id="btnAccLbRefresh" style="padding:4px 10px;font-size:11px">↻</button>
+          </div>
         </div>
         ${leaderboardData.loading
           ? '<div class="acc-empty">Chargement du classement…</div>'
@@ -1109,6 +1192,9 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
       });
     });
     modal.querySelector('#btnAccLbRefresh')?.addEventListener('click', () => fetchLeaderboard());
+    modal.querySelectorAll('[data-lb-sort]').forEach((b) => {
+      b.addEventListener('click', () => fetchLeaderboard(b.dataset.lbSort));
+    });
 
     // Personnalisation du profil (emblème + bio)
     modal.querySelectorAll('[data-emblem]').forEach((b) => {

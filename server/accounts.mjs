@@ -207,17 +207,31 @@ function sanitizePlainObj(raw, maxKeys = 40) {
   return out;
 }
 
+const ALLOWED_CAMOS = new Set(['standard', 'desert', 'carbon', 'cobalt', 'crimson', 'gold', 'emerald']);
+
+function sanitizeAchievements(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = new Set();
+  for (const id of raw.slice(0, 40)) {
+    const s = String(id || '').replace(/[^a-z0-9_]/g, '').slice(0, 24);
+    if (s) out.add(s);
+  }
+  return [...out];
+}
+
 function sanitizeExtraProfile(raw) {
   const p = raw && typeof raw === 'object' ? raw : {};
   const bio = String(p.bio || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 80);
   const emblem = ALLOWED_EMBLEMS.has(p.emblem) ? p.emblem : 'auto';
   const favMap = 'strasbourg';
+  const weaponCamo = ALLOWED_CAMOS.has(p.weaponCamo) ? p.weaponCamo : 'standard';
+  const achievements = sanitizeAchievements(p.achievements);
   const trophies = clampInt(p.trophies, 0, 1e5);
   const mapStats = sanitizeMapStats(p.mapStats);
   const settings = sanitizePlainObj(p.settings, 40);
   const keybinds = sanitizePlainObj(p.keybinds, 40);
   const prefsUpdatedAt = clampInt(p.prefsUpdatedAt, 0, 9e15);
-  return { bio, emblem, favMap, trophies, mapStats, settings, keybinds, prefsUpdatedAt };
+  return { bio, emblem, favMap, weaponCamo, achievements, trophies, mapStats, settings, keybinds, prefsUpdatedAt };
 }
 
 function sanitizeHistory(raw) {
@@ -286,6 +300,8 @@ function mergeProfile(base, incoming) {
     bio: useIncomingPrefs ? pb.bio : (pa.bio || pb.bio),
     emblem: useIncomingPrefs ? pb.emblem : (pa.emblem !== 'auto' ? pa.emblem : pb.emblem),
     favMap: useIncomingPrefs ? pb.favMap : pa.favMap,
+    weaponCamo: useIncomingPrefs ? pb.weaponCamo : (pa.weaponCamo || pb.weaponCamo),
+    achievements: [...new Set([...pa.achievements, ...pb.achievements])],
     trophies: Math.max(pa.trophies, pb.trophies),
     mapStats,
     settings: useIncomingPrefs ? (pb.settings || pa.settings) : (pa.settings || pb.settings),
@@ -372,16 +388,25 @@ async function putUser(key, user) {
   saveJsonStore();
 }
 
-async function getLeaderboard(limit = 15) {
+const LB_SORTS = {
+  xp: { key: 'xp', sql: "COALESCE((stats->>'xp')::bigint, 0) DESC, COALESCE((stats->>'bestRound')::int, 0) DESC" },
+  bestRound: { key: 'bestRound', sql: "COALESCE((stats->>'bestRound')::int, 0) DESC, COALESCE((stats->>'kills')::int, 0) DESC" },
+  kills: { key: 'kills', sql: "COALESCE((stats->>'kills')::int, 0) DESC, COALESCE((stats->>'xp')::bigint, 0) DESC" },
+  victories: { key: 'victories', sql: "COALESCE((stats->>'victories')::int, 0) DESC, COALESCE((stats->>'bestRound')::int, 0) DESC" },
+};
+
+async function getLeaderboard(limit = 15, sortKey = 'xp') {
   const cap = clampInt(limit, 1, 50);
+  const sort = LB_SORTS[sortKey] ? sortKey : 'xp';
   if (await ensureNeonSchema()) {
     try {
-      const rows = await sql`
-        SELECT username, stats, profile
-        FROM zombie_accounts
-        ORDER BY COALESCE((stats->>'xp')::bigint, 0) DESC, COALESCE((stats->>'bestRound')::int, 0) DESC
-        LIMIT ${cap}
-      `;
+      const rows = sort === 'bestRound'
+        ? await sql`SELECT username, stats, profile FROM zombie_accounts ORDER BY COALESCE((stats->>'bestRound')::int, 0) DESC, COALESCE((stats->>'kills')::int, 0) DESC LIMIT ${cap}`
+        : sort === 'kills'
+          ? await sql`SELECT username, stats, profile FROM zombie_accounts ORDER BY COALESCE((stats->>'kills')::int, 0) DESC, COALESCE((stats->>'xp')::bigint, 0) DESC LIMIT ${cap}`
+          : sort === 'victories'
+            ? await sql`SELECT username, stats, profile FROM zombie_accounts ORDER BY COALESCE((stats->>'victories')::int, 0) DESC, COALESCE((stats->>'bestRound')::int, 0) DESC LIMIT ${cap}`
+            : await sql`SELECT username, stats, profile FROM zombie_accounts ORDER BY COALESCE((stats->>'xp')::bigint, 0) DESC, COALESCE((stats->>'bestRound')::int, 0) DESC LIMIT ${cap}`;
       return rows.map((r) => {
         const s = sanitizeStats(typeof r.stats === 'string' ? JSON.parse(r.stats) : r.stats);
         const p = sanitizeExtraProfile(typeof r.profile === 'string' ? JSON.parse(r.profile) : r.profile);
@@ -389,6 +414,7 @@ async function getLeaderboard(limit = 15) {
           username: r.username,
           emblem: p.emblem,
           bio: p.bio,
+          trophies: p.trophies,
           xp: s.xp,
           kills: s.kills,
           headshots: s.headshots,
@@ -410,6 +436,7 @@ async function getLeaderboard(limit = 15) {
         username: u.username,
         emblem: p.emblem,
         bio: p.bio,
+        trophies: p.trophies,
         xp: s.xp,
         kills: s.kills,
         headshots: s.headshots,
@@ -419,7 +446,7 @@ async function getLeaderboard(limit = 15) {
         games: s.games,
       };
     })
-    .sort((a, b) => (b.xp - a.xp) || (b.bestRound - a.bestRound))
+    .sort((a, b) => (b[sort] - a[sort]) || (b.xp - a.xp) || (b.bestRound - a.bestRound))
     .slice(0, cap);
 }
 
@@ -524,8 +551,9 @@ export function handleAccountRequest(req, res) {
       }
 
       if (route === 'leaderboard' && req.method === 'GET') {
-        const players = await getLeaderboard(15);
-        return sendJson(res, 200, { storage: activeStorage(), players });
+        const sort = url.searchParams.get('sort') || 'xp';
+        const players = await getLeaderboard(15, sort);
+        return sendJson(res, 200, { storage: activeStorage(), sort: LB_SORTS[sort] ? sort : 'xp', players });
       }
 
       if (route === 'register' && req.method === 'POST') {

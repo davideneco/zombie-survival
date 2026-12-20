@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { CONFIG, PAP_LEVELS, isAttachmentUnlocked } from './config.js';
+import { CONFIG, PAP_LEVELS, WEAPON_CAMOS, isAttachmentUnlocked, isCamoUnlocked } from './config.js';
 import { compatibleAttachments } from './viewmodels.js';
-import { cloneWeapon } from './weaponDisplay.js';
+import { cloneWeapon, applyCamo } from './weaponDisplay.js';
 import { totalXpForLevel } from './account.js';
 
 // =====================================================================
@@ -116,10 +116,11 @@ export function installGunsmith(game, { hud, sfx }) {
     }
   }
 
-  function updatePreviewModel(w, attsOverride = null) {
+  function updatePreviewModel(w, attsOverride = null, camoOverride = null) {
     if (!preview.pivot || !w) return;
     const atts = Array.isArray(attsOverride) ? attsOverride : (w.atts || []);
-    const key = `${w.id}|${w.pap | 0}|${atts.slice().sort().join(',')}`;
+    const camoId = camoOverride || w.camo || game.account?.getCamo?.() || 'standard';
+    const key = `${w.id}|${w.pap | 0}|${camoId}|${atts.slice().sort().join(',')}`;
     if (preview.key === key) return;
     preview.key = key;
     if (preview.model) {
@@ -128,6 +129,7 @@ export function installGunsmith(game, { hud, sfx }) {
     }
     const clone = cloneWeapon(w.id, w.pap | 0, atts);
     if (!clone) return;
+    applyCamo(clone, camoId, { clone: true, papLevel: w.pap | 0 });
     // Normalize & center weapon inside the preview frame regardless of gun size
     const wrap = new THREE.Group();
     wrap.add(clone);
@@ -255,6 +257,7 @@ export function installGunsmith(game, { hud, sfx }) {
         w.ownedAtts.push(accId);
         const next = withSlotAtt(w.atts, slot, accId);
         p.setWeaponAttachments(w, next, { newlyBought: true });
+        game.account?.unlockAchievement?.('armorer');
         sfx.buy?.();
         hud.toast(prevName ? `${def.name} monté — remplace ${prevName} (-${price} pts)` : `${def.name} acheté et monté (-${price} pts)`, 2400);
       } else {
@@ -373,6 +376,18 @@ export function installGunsmith(game, { hud, sfx }) {
             <div class="gs-preview-box" id="gsPreviewBox">
               <div class="gs-preview-hint">Glisser pour pivoter l'arme en 3D</div>
               <button class="gs-strip-btn" id="gsStripBtn" ${(w.atts || []).length ? '' : 'disabled'}>Tout retirer</button>
+            </div>
+            <div class="gs-stats-card" style="padding:8px 10px">
+              <div class="gs-card-title" style="margin-bottom:6px">🎨 FINITION / CAMO <small>(carrière)</small></div>
+              <div style="display:flex;flex-wrap:wrap;gap:5px">
+                ${WEAPON_CAMOS.map((c) => {
+                  const curCamo = w.camo || game.account?.getCamo?.() || 'standard';
+                  const accStats = game.account?.stats || {};
+                  const unlocked = isCamoUnlocked(c.id, accStats, !!game.unlockAllChars);
+                  const active = curCamo === c.id;
+                  return `<button type="button" data-gs-camo="${c.id}" title="${esc(c.name)} — ${esc(unlocked ? 'Cliquer pour équiper' : c.req)}" style="display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border-radius:6px;font-size:11px;font-weight:700;cursor:pointer;border:1px solid ${active ? '#ffd24a' : 'rgba(148,163,184,0.35)'};background:${active ? 'rgba(255,210,74,0.16)' : 'rgba(15,23,42,0.72)'};color:${unlocked ? '#f1f5f9' : '#94a3b8'};opacity:${unlocked ? 1 : 0.65}"><span style="width:11px;height:11px;border-radius:3px;background:${c.swatch};border:1px solid rgba(255,255,255,0.45);display:inline-block"></span>${esc(c.name)}${unlocked ? '' : ' 🔒'}</button>`;
+                }).join('')}
+              </div>
             </div>
             <div class="gs-stats-card">
               <div class="gs-card-title">📊 STATISTIQUES ACTUELLES <small>(survol = aperçu)</small></div>
@@ -506,6 +521,32 @@ export function installGunsmith(game, { hud, sfx }) {
           this._refreshHoverPreview();
         });
         btn.addEventListener('click', () => this.buyOrToggle(slot, accId));
+      });
+
+      box.querySelectorAll('[data-gs-camo]').forEach((btn) => {
+        const camoId = btn.dataset.gsCamo;
+        btn.addEventListener('mouseenter', () => {
+          updatePreviewModel(w, w.atts || [], camoId);
+        });
+        btn.addEventListener('mouseleave', () => {
+          updatePreviewModel(w, w.atts || [], w.camo || game.account?.getCamo?.() || 'standard');
+        });
+        btn.addEventListener('click', () => {
+          const def = WEAPON_CAMOS.find((c) => c.id === camoId);
+          if (!def) return;
+          const unlocked = isCamoUnlocked(camoId, game.account?.stats || {}, !!game.unlockAllChars);
+          if (!unlocked) {
+            sfx.deny?.();
+            hud.toast(`🔒 Finition ${def.name} : ${def.req}`, 2200);
+            return;
+          }
+          w.camo = camoId;
+          game.account?.setCamo?.(camoId);
+          p.switchWeapon(p.weaponIdx);
+          sfx.tick?.(0.9);
+          hud.toast(`🎨 Finition « ${def.name} » équipée`, 1800);
+          this.render();
+        });
       });
     },
   };

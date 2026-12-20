@@ -5,6 +5,7 @@ import { FPHands } from './fpHands.js';
 import { RideCam } from './rideCam.js';
 import { flashMaterial } from './fx.js';
 import { charStatsOf } from './characters.js';
+import { applyCamo } from './weaponDisplay.js';
 
 const ADS_DELTA = 20; // réduction du FOV en visée
 const PAP_INTENSITY = 0.35; // intensité du reflet des armes améliorées (couleur : PAP_LEVELS[niveau].color)
@@ -365,9 +366,11 @@ export class Player {
         const bl = []; grp.traverse((o) => { if (o.userData.bolt) bl.push(o); });
         if (bl.length) this.bolts[w.id] = bl;
         const L = PAP_LEVELS[w.pap | 0];
+        const camoId = w.camo || this.game.account?.getCamo?.() || 'standard';
+        applyCamo(grp, camoId, { papLevel: w.pap | 0 });
         this.tintMats = new Set();
         grp.traverse((o) => {
-          if (o.isMesh && !o.userData.skin && !o.userData.glow) { o.material.emissive.setHex(L ? L.color : 0x000000); o.material.emissiveIntensity = L ? PAP_INTENSITY : 1; this.tintMats.add(o.material); }
+          if (o.isMesh && !o.userData.skin && !o.userData.glow) { o.material.emissive.setHex(L ? L.color : 0x000000); if (L) o.material.emissiveIntensity = PAP_INTENSITY; else if (camoId === 'standard') o.material.emissiveIntensity = 1; this.tintMats.add(o.material); }
         });
       }
     }

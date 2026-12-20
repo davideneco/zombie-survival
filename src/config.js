@@ -1398,6 +1398,37 @@ export function sanitizeAttachmentsBySlot(atts) {
   return [...bySlot.values()];
 }
 
+// Finitions / camouflages d'armes débloqués par les statistiques de carrière (0 nouveau shader : propriétés PBR clonées).
+export const WEAPON_CAMOS = [
+  { id: 'standard', name: 'Standard', swatch: '#4b5563', req: 'Par défaut', check: () => true },
+  { id: 'desert', name: 'Désert', swatch: '#b89c6f', color: 0xb89c6f, metalness: 0.18, roughness: 0.82, req: '100 élim.', check: (s) => (s.kills || 0) >= 100 },
+  { id: 'carbon', name: 'Carbone', swatch: '#232933', color: 0x232933, metalness: 0.55, roughness: 0.34, req: '250 élim.', check: (s) => (s.kills || 0) >= 250 },
+  { id: 'cobalt', name: 'Cobalt', swatch: '#2b5ca8', color: 0x2b5ca8, metalness: 0.72, roughness: 0.32, req: '50 têtes', check: (s) => (s.headshots || 0) >= 50 },
+  { id: 'crimson', name: 'Cramoisi', swatch: '#991b22', color: 0x991b22, metalness: 0.62, roughness: 0.28, req: 'Manche 10', check: (s) => (s.bestRound || 0) >= 10 },
+  { id: 'gold', name: 'Or royal', swatch: '#d9a429', color: 0xd9a429, metalness: 0.92, roughness: 0.22, req: '500 élim. ou 150 têtes', check: (s) => (s.kills || 0) >= 500 || (s.headshots || 0) >= 150 },
+  { id: 'emerald', name: 'Émeraude', swatch: '#15803d', color: 0x15803d, metalness: 0.76, roughness: 0.24, emissive: 0x052e16, emissiveIntensity: 0.32, req: '1 victoire', check: (s) => (s.victories || 0) >= 1 },
+];
+
+export function isCamoUnlocked(camoId, stats = {}, unlockAll = false) {
+  if (unlockAll || camoId === 'standard') return true;
+  const c = WEAPON_CAMOS.find((x) => x.id === camoId);
+  return c ? !!c.check(stats) : false;
+}
+
+// Succès / trophées de carrière (liés au compteur profile.trophies et synchronisés sur Neon PostgreSQL).
+export const ACHIEVEMENTS = [
+  { id: 'first_blood', icon: '🩸', name: 'Premier sang', desc: 'Éliminer 1 zombie', check: (s) => (s.kills || 0) >= 1 },
+  { id: 'headhunter', icon: '🎯', name: 'Chasseur de têtes', desc: '50 tirs à la tête', check: (s) => (s.headshots || 0) >= 50 },
+  { id: 'round_5', icon: '🛡', name: 'Survivant', desc: 'Atteindre la manche 5', check: (s) => (s.bestRound || 0) >= 5 },
+  { id: 'round_10', icon: '🔥', name: 'Vétéran', desc: 'Atteindre la manche 10', check: (s) => (s.bestRound || 0) >= 10 },
+  { id: 'round_20', icon: '💀', name: 'Increvable', desc: 'Atteindre la manche 20', check: (s) => (s.bestRound || 0) >= 20 },
+  { id: 'slayer_500', icon: '⚔', name: 'Exterminateur', desc: '500 zombies éliminés', check: (s) => (s.kills || 0) >= 500 },
+  { id: 'team_player', icon: '❤', name: 'Équipe soudée', desc: '5 réanimations', check: (s) => (s.revives || 0) >= 5 },
+  { id: 'high_roller', icon: '💰', name: 'Banquier', desc: '25 000 pts en une partie', check: (s) => (s.bestPoints || 0) >= 25000 },
+  { id: 'armorer', icon: '🔧', name: 'Armurier', desc: 'Équiper un accessoire [T]', check: (_s, a) => a.has('armorer') },
+  { id: 'victory_1', icon: '🚁', name: 'Évasion', desc: 'Remporter 1 victoire', check: (s) => (s.victories || 0) >= 1 },
+];
+
 // Contrôle de cohérence, en mode ?debug uniquement
 if (typeof location !== 'undefined' && new URLSearchParams(location.search).has('debug')) {
   for (const w of Object.values(CONFIG.weapons)) {

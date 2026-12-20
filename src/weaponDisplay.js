@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { buildWeaponModels, attachAccessories } from './viewmodels.js';
-import { CONFIG, PAP_LEVELS, papPulse } from './config.js';
+import { CONFIG, PAP_LEVELS, papPulse, WEAPON_CAMOS } from './config.js';
 import { reflective } from './envmap.js';
 
 // Modèles d'armes réutilisés hors de la vue à la première personne : boîte mystère, Pack-a-Punch,
@@ -73,6 +73,57 @@ export function pulseWeapon(g, t) {
   if (!p) return;
   const k = PAP_GLOW * papPulse(p.level, t);
   for (const m of p.mats) m.emissiveIntensity = k;
+}
+
+// Applique une finition / camouflage sur les matériaux opaques non lumineux d'une arme (clonables ou restaurables en 'standard').
+const ORIG_MAT = new WeakMap();
+export function applyCamo(g, camoId = 'standard', { clone = false, papLevel = 0 } = {}) {
+  if (!g) return;
+  const camo = WEAPON_CAMOS.find((c) => c.id === camoId) || WEAPON_CAMOS[0];
+  const copies = new Map();
+  g.traverse((o) => {
+    if (!o.isMesh || o.userData.glow || o.userData.skin || Array.isArray(o.material)) return;
+    const mat = o.material;
+    if (!mat || mat.transparent) return;
+    let target = mat;
+    if (clone) {
+      target = copies.get(mat);
+      if (!target) {
+        target = mat.clone();
+        if (target.userData.envK != null) reflective(target, target.userData.envK);
+        copies.set(mat, target);
+      }
+      o.material = target;
+    }
+    let orig = ORIG_MAT.get(target);
+    if (!orig) {
+      orig = {
+        color: target.color ? target.color.getHex() : null,
+        metalness: target.metalness,
+        roughness: target.roughness,
+        emissive: target.emissive ? target.emissive.getHex() : null,
+        emissiveIntensity: target.emissiveIntensity,
+      };
+      ORIG_MAT.set(target, orig);
+    }
+    if (camo.id === 'standard') {
+      if (orig.color != null && target.color) target.color.setHex(orig.color);
+      if (orig.metalness != null) target.metalness = orig.metalness;
+      if (orig.roughness != null) target.roughness = orig.roughness;
+      if (!papLevel && orig.emissive != null && target.emissive) {
+        target.emissive.setHex(orig.emissive);
+        target.emissiveIntensity = orig.emissiveIntensity ?? 1;
+      }
+    } else {
+      if (camo.color != null && target.color) target.color.setHex(camo.color);
+      if (camo.metalness != null) target.metalness = camo.metalness;
+      if (camo.roughness != null) target.roughness = camo.roughness;
+      if (!papLevel && target.emissive) {
+        target.emissive.setHex(camo.emissive ?? 0x000000);
+        target.emissiveIntensity = camo.emissiveIntensity ?? 0;
+      }
+    }
+  });
 }
 
 // Présentoir : toutes les armes empilées au même endroit, une seule visible à la fois (boîte mystère, Pack-a-Punch).
