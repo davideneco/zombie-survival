@@ -430,7 +430,7 @@ const game = {
         this.kills++;
         if (head) this.headshots = (this.headshots || 0) + 1;
         this.account?.onKill({ head, boss: Boolean(z.isBoss || z.mini) });
-        sfx.kill();
+        sfx.kill(head);
         this.addPoints(award, head ? 'head' : '');
       } else {
         this.addPoints(award);
@@ -1819,7 +1819,7 @@ const game = {
         if (z.groanT <= 0) {
           z.groanT = 4 + Math.random() * 6;
           const d = Math.hypot(z.pos.x - p.pos.x, z.pos.z - p.pos.z);
-          sfx.groan(Math.max(0, 1 - d / 30));
+          sfx.groan(Math.max(0, 1 - d / 30), z.variant);
         }
       }
     }

@@ -1,0 +1,11 @@
+# Bruitages personnalisés (optionnel)
+
+Ce dossier accueille de courts bruitages libres de droits (`.ogg` ou `.wav`, `< 3 s` chacun) pour remplacer ou enrichir la synthèse Web Audio.
+Aucun fichier n'est chargé automatiquement afin d'éviter des erreurs 404 dans la console lorsqu'un fichier est absent :
+pour activer des samples, placez vos fichiers ici puis enregistrez-les via `sfx.loadSample(name, url)` :
+
+- `hit_head.ogg` : impact de tir à la tête
+- `hit_body.ogg` : impact au corps
+- `kill.ogg` : élimination standard
+- `kill_head.ogg` : élimination par tir à la tête
+- `groan_civil.ogg`, `groan_sprinter.ogg`, `groan_brute.ogg`, `groan_hazmat.ogg` : râles par variante de zombie

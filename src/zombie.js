@@ -188,6 +188,8 @@ export class Zombie {
           this.hitLegs = rigLegs;
           this.meshes = [rigHead, rigTorso, rigLegs];
         }
+        // Variantes visuelles déterministes (synchronisées via hashId(id) sans coût réseau ni nouveau shader)
+        this._applyGlbVariant(hz, A);
       } else if (rig) {
         rig.dispose();
       }
@@ -200,6 +202,56 @@ export class Zombie {
     if (opts.crawler) this.makeCrawler();
     if (opts.boss) this.makeBoss(opts.bossDamage || 45);
     if (opts.kind) this.makeKind(opts.kind);
+  }
+
+  _applyGlbVariant(hz, A) {
+    const roll = hz(14);
+    const invS = 1 / (this._glbRig?.scale || 1);
+    const mats = this._glbRig?.mats || [];
+    if (this.runner || roll < 0.20) {
+      this.variant = 'sprinter';
+      this.group.scale.set(0.93 * (0.96 + 0.06 * hz(8)), 1.02 + 0.05 * hz(8), 0.93 * (0.96 + 0.06 * hz(8)));
+      for (const m of mats) {
+        m.color.setRGB(1.06, 0.86, 0.82);
+        if (m.emissive) { m.emissive.setHex(0x280604); m.emissiveIntensity = 0.28; }
+      }
+      this.glow = 0x280604;
+    } else if (roll < 0.36) {
+      this.variant = 'brute';
+      const s = 1.07 + 0.06 * hz(8);
+      this.group.scale.set(s * 1.08, s, s * 1.08);
+      for (const m of mats) m.color.setRGB(0.68, 0.72, 0.82);
+      // Casque anti-émeute partagé (géométrie/matériau mis en cache : 0 nouveau shader)
+      if (this._glbRig.bones.head) {
+        if (!A.riotHelmetGeo) {
+          A.riotHelmetGeo = new THREE.SphereGeometry(0.112, 12, 7, 0, Math.PI * 2, 0, Math.PI * 0.52);
+          A.riotHelmetMat = new THREE.MeshStandardMaterial({ color: 0x20262e, roughness: 0.42, metalness: 0.65 });
+        }
+        const helm = new THREE.Mesh(A.riotHelmetGeo, A.riotHelmetMat);
+        helm.position.set(0, 0.13 * invS, -0.008 * invS);
+        helm.scale.set(0.95 * invS, 0.88 * invS, 1.02 * invS);
+        helm.castShadow = false;
+        this._glbRig.bones.head.bone.add(helm);
+      }
+    } else if (roll < 0.48) {
+      this.variant = 'hazmat';
+      this.group.scale.setScalar(0.98 + 0.07 * hz(8));
+      for (const m of mats) {
+        m.color.setRGB(0.95, 1.08, 0.56);
+        if (m.emissive) { m.emissive.setHex(0x1f2b04); m.emissiveIntensity = 0.25; }
+      }
+      this.glow = 0x1f2b04;
+    } else {
+      this.variant = 'civil';
+      const palette = [
+        [0.95, 0.98, 0.90], // blafard verdâtre
+        [0.82, 0.88, 0.96], // cendré froid
+        [0.96, 0.88, 0.78], // ocre terreux
+        [0.84, 0.76, 0.76], // sombre ensanglanté
+      ];
+      const [r, g, b] = palette[Math.floor(hz(15) * palette.length) % palette.length];
+      for (const m of mats) m.color.setRGB(r, g, b);
+    }
   }
 
   // Initialise ou réinitialise l'apparition du zombie (à la création ou lors d'une relocalisation)

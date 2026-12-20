@@ -2,6 +2,11 @@
 
 Chaque changement est poussé sur `main` (déploiement Render) avec un nouveau numéro de version et sa description ici.
 
+## v0.122.0 (2026-12-20)
+- **4 variantes visuelles de zombies sur le modèle `.glb`** (`src/zombie.js`, déterministes via `hashId(z.id)` donc synchronisées en co-op sans coût réseau ni nouveau shader) : `civil` (4 teintes distinctes), `sprinter` (plus fin, teinte rougeâtre chaude), `brute` (carrure massive + casque anti-émeute ajusté et partagé en cache), et `hazmat` (olive/jaune contaminé légèrement lumineux, lisible de nuit). Les hitboxes osseuses (`mixamorigHead` / `mixamorigSpine1` / jambes) restent strictement alignées.
+- **Audio zombies & impacts enrichis** (`src/audio.js`, `src/main.js`, `public/sfx/LISEZMOI.txt`) : micro-variations de pitch/filtrage sur `hit()` et `kill(head)` (craquement net sur tir à la tête), **4 profils vocaux distincts** pour `groan(volume, variant)` adaptés à chaque variante, et chargeur optionnel de bruitages courts (`sfx.loadSample(name, url)`) avec repli transparent sur la synthèse Web Audio et zéro requête 404.
+- Vérifié : `npx vite build`, chargement WebGL headless Chrome de 8 zombies avec contrôle visuel des 4 variantes et du casque `brute` recalé (`zombie_variants.png`, `zombie_helmet_fix.png`), `programs: 60` inchangé et `0` erreur console/page. Non vérifié : écoute audio réelle sur enceintes et partie complète multi-manches.
+
 ## v0.121.0 (2026-12-20)
 - Optimisation majeure des véhicules (`src/vehicleModels.js`) : ajout de `batchVehicle()` qui fusionne par matériau les maillages statiques à l'intérieur de chaque pivot mobile (`body`, `wheels`, `steer`, `volant`) et désactive les ombres sur les petits éléments (`rayon < 0,28 m`). Les SUV et voitures passent de ~280 à ~49 maillages (motos ~18–20), divisant par deux le nombre d'appels GPU sur la Place Kléber (**551 → 274 draw calls**, sous le budget `≤ 300`).
 - Fiabilisation des mesures et hygiène console : `warmUpload` (`src/gpuOnly.js`) préserve les compteurs `renderer.info.render` lors du préchauffage des tuiles en arrière-plan, `tools/map-audit.mjs` mesure une vraie image complète avec ombres, et `index.html` embarque un favicon SVG inline (suppression de l'erreur `404` console).

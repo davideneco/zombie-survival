@@ -486,20 +486,28 @@ export class Sfx {
   // ------------------------------------------------------------ Impacts
   hit(head) {
     if (!this.ctx) return;
-    if (head) { // tir à la tête : claque sèche + « tink » aigu qui récompense
-      this._noise(0.05, 0.5, 2600, 'bandpass', { atk: 0.001 });
-      this._tone('sine', 1700, 1000, 0.07, 0.2);
-      this._tone('sine', 260, 100, 0.12, 0.45, { send: 0.2 });
-    } else { // chair : choc mou
-      this._noise(0.08, 0.4, 900, 'bandpass', { q: 0.9 });
-      this._tone('sine', 170, 70, 0.1, 0.4);
+    if (this._playSample(head ? 'hit_head' : 'hit_body', head ? 0.85 : 0.7)) return;
+    if (head) { // tir à la tête : claque sèche + craquement + « tink » aigu qui récompense
+      this._noise(0.055, 0.55, rnd(2300, 3100), 'bandpass', { atk: 0.001, q: 1.1 });
+      this._noise(0.09, 0.3, rnd(950, 1450), 'bandpass', { f1: 360, q: 0.9, atk: 0.002 });
+      this._tone('sine', rnd(1580, 1850), rnd(920, 1080), 0.075, 0.22);
+      this._tone('sine', rnd(235, 290), 95, 0.12, 0.45, { send: 0.2 });
+    } else { // chair : choc mou varié
+      this._noise(0.08, 0.4, rnd(750, 1080), 'bandpass', { q: 0.9 });
+      this._tone('sine', rnd(150, 195), 68, 0.1, 0.4);
     }
   }
 
-  kill() { // le zombie s'effondre : éclaboussure sourde
+  kill(head = false) { // le zombie s'effondre : éclaboussure sourde (+ éclatement net si tir à la tête)
     if (!this.ctx) return;
-    this._noise(0.3, 0.3, 1100, 'bandpass', { f1: 220, q: 0.8, send: 0.2 });
-    this._tone('sine', 110, 38, 0.3, 0.35);
+    if (this._playSample(head ? 'kill_head' : 'kill', 0.85)) return;
+    if (head) {
+      this._noise(0.22, 0.42, rnd(1500, 2100), 'bandpass', { f1: 280, q: 0.9, send: 0.25 });
+      this._tone('sine', rnd(140, 175), 36, 0.24, 0.38);
+    } else {
+      this._noise(0.3, 0.3, rnd(950, 1250), 'bandpass', { f1: 220, q: 0.8, send: 0.2 });
+      this._tone('sine', rnd(98, 122), 38, 0.3, 0.35);
+    }
   }
 
   hurt() { // le joueur encaisse
@@ -983,30 +991,64 @@ export class Sfx {
     this._noise(0.45, 0.6 * v, 900, 'lowpass');
   }
 
-  // Râle de zombie : une voix (dent de scie qui vibre et descend) passée dans deux filtres de voyelle, plus du souffle
-  groan(volume) {
+  // Charge un bruitage court (< 3 s) depuis public/sfx/ (jamais de musique longue ici : streaming <audio> uniquement)
+  async loadSample(name, url) {
+    if (!this.ctx || !name || !url) return false;
+    try {
+      const res = await fetch(url);
+      if (!res.ok) return false;
+      const buf = await this.ctx.decodeAudioData(await res.arrayBuffer());
+      if (buf.duration > 5) return false; // garde RAM : samples courts uniquement
+      (this._samples ||= new Map()).set(name, buf);
+      return true;
+    } catch { return false; }
+  }
+
+  _playSample(name, volume = 1, rate = 1) {
+    const buf = this._samples?.get(name);
+    if (!buf || !this.ctx || !this.bus) return false;
+    const src = this.ctx.createBufferSource();
+    const g = this.ctx.createGain();
+    src.buffer = buf;
+    src.playbackRate.value = rate * rnd(0.94, 1.06);
+    g.gain.value = clamp(volume, 0, 1.5);
+    src.connect(g).connect(this.bus);
+    src.start(this.ctx.currentTime);
+    return true;
+  }
+
+  // Râle de zombie : 4 profils vocaux selon la variante (civil, sprinter, brute, hazmat)
+  groan(volume, variant = null) {
     if (!this.ctx || volume <= 0.01) return;
+    const v = variant || ['civil', 'civil', 'sprinter', 'brute', 'hazmat'][Math.floor(Math.random() * 5)];
+    if (this._playSample(`groan_${v}`, volume * 0.85)) return;
     const c = this.ctx, t = c.currentTime;
-    const dur = rnd(0.9, 1.5);
-    const base = rnd(70, 115);
+    const prof = v === 'brute'
+      ? { dur: [1.1, 1.7], base: [52, 74], lfo: [3.2, 4.8], vowel: [[360, 210], [740, 480]], wave: 'sawtooth', q: 4.5, breath: 0.14 }
+      : v === 'sprinter'
+        ? { dur: [0.55, 0.95], base: [120, 165], lfo: [7.0, 10.5], vowel: [[760, 520], [1420, 1020]], wave: 'sawtooth', q: 6, breath: 0.12 }
+        : v === 'hazmat'
+          ? { dur: [0.85, 1.35], base: [64, 92], lfo: [5.5, 8.2], vowel: [[480, 290], [920, 610]], wave: 'square', q: 5.2, breath: 0.2 }
+          : { dur: [0.9, 1.5], base: [70, 115], lfo: [4.5, 7], vowel: [[520, 330], [1000, 700]], wave: 'sawtooth', q: 5, breath: 0.1 };
+    const dur = rnd(prof.dur[0], prof.dur[1]);
+    const base = rnd(prof.base[0], prof.base[1]);
     const o = c.createOscillator();
-    o.type = 'sawtooth';
+    o.type = prof.wave;
     o.frequency.setValueAtTime(base * 1.1, t);
     o.frequency.linearRampToValueAtTime(base * 0.55, t + dur);
     const lfo = c.createOscillator();
-    lfo.frequency.value = rnd(4.5, 7);
+    lfo.frequency.value = rnd(prof.lfo[0], prof.lfo[1]);
     const lg = c.createGain();
-    lg.gain.value = base * 0.05;
+    lg.gain.value = base * 0.055;
     lfo.connect(lg).connect(o.frequency);
     const g = c.createGain();
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(volume * 0.34, t + 0.2);
+    g.gain.linearRampToValueAtTime(volume * 0.34, t + 0.18);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    const vowel = [[520, 330], [1000, 700]]; // « ouuaah » qui se ferme
-    for (const [f0, f1] of vowel) {
+    for (const [f0, f1] of prof.vowel) {
       const f = c.createBiquadFilter();
       f.type = 'bandpass';
-      f.Q.value = 5;
+      f.Q.value = prof.q;
       f.frequency.setValueAtTime(f0, t);
       f.frequency.linearRampToValueAtTime(f1, t + dur);
       o.connect(f).connect(g);
@@ -1014,6 +1056,6 @@ export class Sfx {
     g.connect(this.bus);
     o.start(t); lfo.start(t);
     o.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05);
-    this._noise(dur * 0.8, volume * 0.1, 600, 'bandpass', { q: 1.2, atk: 0.2 });
+    this._noise(dur * 0.8, volume * prof.breath, v === 'hazmat' ? 460 : 600, 'bandpass', { q: 1.2, atk: 0.18 });
   }
 }
