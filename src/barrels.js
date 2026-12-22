@@ -99,7 +99,7 @@ export function installBarrels(game, { scene, world, sfx }) {
       if (proj < 0 || proj > (maxT + 0.3) * h2 + R) continue;
       const d2 = fx * fx + fz * fz - proj * proj;
       if (d2 > R * R) continue;
-      const t2 = proj - Math.sqrt(R * R - d2), y = ro.y + (rd.y / h2) * t2 - world.terrainY(b.x, b.z);
+      const t2 = Math.max(0, proj - Math.sqrt(R * R - d2)), y = ro.y + (rd.y / h2) * t2 - world.terrainY(b.x, b.z);
       if (y < -0.1 || y > H + 0.1 || t2 >= bt) continue;
       bt = t2; best = b;
     }

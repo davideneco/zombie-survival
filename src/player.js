@@ -605,7 +605,7 @@ export class Player {
       this.vel.z += (wz - this.vel.z) * k;
       if (this.onTram) { // debout dans une rame : déplacement, collisions et position monde viennent du repère local de la rame
         this.game.tramWalkStep(this, dt);
-        this.region = this.onTram?.v.walkRegion || 0; this.wasGrounded = true; // (le train de la gare : la région de la gare, ses zombies nous voient) this.airT = 0; this.jumpSprint = false; this.vy = 0;
+        this.region = this.onTram?.v.walkRegion || 0; this.wasGrounded = true; this.airT = 0; this.jumpSprint = false; this.vy = 0; // (le train de la gare : la région de la gare, ses zombies nous voient)
       } else {
         this.pos.x += this.vel.x * dt;
         this.pos.z += this.vel.z * dt;
@@ -625,11 +625,12 @@ export class Player {
         if (this.world.floorAt) this.world.floorAt(this.pos.x, this.pos.z, this.pos.y, fl); else { fl.y = 0; fl.region = 0; }
         const ground = fl.y;
         onGround = this.pos.y <= ground + 0.02 && this.vy <= 0.5;
+        this.coyoteT = onGround ? 0.10 : Math.max(0, (this.coyoteT || 0) - dt);
         this.vaultCd = Math.max(0, this.vaultCd - dt);
         this.vaultReady = onGround && !this.vault && !this.downed && !this.dead && !this.locked && this.vaultCd <= 0 && !!this.checkVault();
-        if (B.down('jump', K) && onGround && !this.downed && !this.vault && !this.game.camLock) {
+        if (B.down('jump', K) && (onGround || (this.coyoteT > 0 && this.vy <= 0.5)) && !this.downed && !this.vault && !this.game.camLock) {
           if (this.vaultReady && this.startVault()) { /* enjambement : pas de saut */ }
-          else { this.vy = P.jumpSpeed; this.jumpSprint = sprinting; } // saut lancé en sprint : plongeon possible (PHD Flopper)
+          else { this.vy = P.jumpSpeed; this.coyoteT = 0; this.jumpSprint = sprinting; } // saut lancé en sprint : plongeon possible (PHD Flopper)
         }
         this.vy -= P.gravity * dt;
         this.pos.y += this.vy * dt;
@@ -1073,15 +1074,14 @@ export class Player {
       const hits = this.rc.intersectObjects(fast ? this.game.zombieTargets() : this.game.hitTargets(), false);
       const ro = this.rc.ray.origin, rd = this.rc.ray.direction;
       const wallT = fast ? this.world.rayHit(ro.x, ro.y, ro.z, rd.x, rd.y, rd.z, cfg.range, true) : cfg.range;
-      this.game.shootBarrels?.(ro, rd, wallT); // explosive barrels (barrels.js): the barrel is solid, the bullet ends on it
 
       // les balles perforantes traversent plusieurs zombies (une seule touche par zombie)
-      let end = null, budget = cfg.pierce || 1, stopped = false;
+      let end = null, budget = cfg.pierce || 1, stopped = false, barrelMaxT = wallT;
       const seen = new Set();
       for (const h of hits) {
         if (fast && h.distance > wallT) break;
         const z = h.object.userData.zombie;
-        if (!z) { end = h.point; this.game.impact(h.point); stopped = true; break; }
+        if (!z) { end = h.point; barrelMaxT = h.distance; this.game.impact(h.point); stopped = true; break; }
         if (seen.has(z)) continue;
         seen.add(z);
         // chute des dégâts selon la distance, propre à chaque zombie touché (calcul côté tireur : z_hit inchangé)
@@ -1089,8 +1089,9 @@ export class Player {
         this.game.hitZombie(z, h.object.userData.head, h.point, dmg, cfg.headMult, null, false, cfg.id === 'raygun' ? { ray: true } : null);
         if (cfg.ether && Math.random() < cfg.ether.chance) this.game.splash(h.point, cfg.ether.radius, dmg * cfg.ether.frac, cfg.ether.color); // Éther (niveau III)
         end = h.point;
-        if (--budget <= 0) { stopped = true; break; }
+        if (--budget <= 0) { barrelMaxT = h.distance; stopped = true; break; }
       }
+      this.game.shootBarrels?.(ro, rd, barrelMaxT); // explosive barrels (barrels.js): never detonate a barrel behind a blocking zombie
       if (!stopped) {
         end = ro.clone().addScaledVector(rd, wallT);
         if (fast && wallT < cfg.range) this.game.impact(end);
@@ -1127,7 +1128,7 @@ export class Player {
     const toM = origin.clone().sub(ro), lenM = toM.length();
     if (world.rayHit && lenM > 1e-4) {
       toM.divideScalar(lenM);
-      const hit = world.rayHit(ro.x, ro.y, ro.z, toM.x, toM.y, toM.z, lenM);
+      const hit = world.rayHit(ro.x, ro.y, ro.z, toM.x, toM.y, toM.z, lenM, true);
       if (hit < lenM) origin.copy(ro).addScaledVector(toM, Math.max(0, hit - 0.05));
     }
     const far = Math.min(40, world.rayHit ? world.rayHit(ro.x, ro.y, ro.z, rd.x, rd.y, rd.z, 40, true) : 40);

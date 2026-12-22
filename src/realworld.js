@@ -1817,23 +1817,25 @@ export async function buildRealWorld(scene, renderer) {
         used.push([x, z]);
       } else if (f.kind === 'waste_basket' && freeAt(x, z, 1.5)) {
         place('bin', x, z, rnd2() * 6);
-        cCircle(x, z, 0.26, 1, undefined, 'prop', true); // poubelle : enjambable
+        cCircle(x, z, 0.28, 1, undefined, 'prop', true); // poubelle : enjambable
       } else if (f.kind === 'bollard') {
         place('bollard', x, z);
         cCircle(x, z, 0.1, 0.9, undefined, 'prop', true); // borne : enjambable
       } else if (f.kind === 'bicycle_parking' && st.bikes < st.cap && freeAt(x, z, 2) && rnd2() < 0.6) {
-        const th = wd.dist < 5 ? -wd.ang : rnd2() * Math.PI; // vélos perpendiculaires au mur
+        const rackAng = wd.dist < 5 ? wd.ang : rnd2() * Math.PI;
+        const th = -rackAng; // vélos perpendiculaires au mur (ou alignés sur leur propre axe loin des murs)
         const n = 1 + Math.floor(rnd2() * 3);
         for (let k = 0; k < n; k++) {
-          const off = (k - (n - 1) / 2) * 0.65, ox = -Math.sin(wd.ang) * off, oz = Math.cos(wd.ang) * off;
+          const off = (k - (n - 1) / 2) * 0.65, ox = -Math.sin(rackAng) * off, oz = Math.cos(rackAng) * off;
           place('bike', x + ox, z + oz, th, 1, null, 0, (rnd2() - 0.5) * 0.12);
           st.bikes++;
         }
-        cAdd(x, z, 1.7, n * 0.65, -th, 1, undefined, 'prop', true); // vélos : enjambables si la profondeur traversée est <= 1,3 m
+        cAdd(x, z, 1.7, Math.max(0.65, n * 0.65), rackAng, 1, undefined, 'prop', true); // vélos : enjambables si la profondeur traversée est <= 1,3 m
         used.push([x, z]);
       } else if ((f.kind === 'artwork' || f.kind === 'memorial' || f.kind === 'monument') && wd.dist > 3 && freeAt(x, z, 4)) {
-        place('statue', x, z, rnd2() * 6);
-        cCircle(x, z, 1.2, 4.5);
+        const th = rnd2() * 6;
+        place('statue', x, z, th);
+        cAdd(x, z, 2.2, 2.2, -th, 4.5); // socle carré 2,2 × 2,2 m (avant : cercle r=1,2 laissant dépasser les 4 coins de 0,36 m)
         used.push([x, z]);
       } else if (f.kind === 'fountain' && freeAt(x, z, 4)) {
         place('fountain', x, z);
@@ -1857,7 +1859,8 @@ export async function buildRealWorld(scene, renderer) {
         if (placed >= 4 || !freeTram(x, z, 6)) continue;
         const th = Math.atan2(sx - x, sz - z); // comptoir tourné vers le centre de la place
         props.place('chalet', x, z, th);
-        collision.addBox(x, z, 3, 2, -th, 2.6);
+        collision.addBox(x, z, 3.04, 2.04, -th, 2.6);
+        collision.addBox(x + Math.sin(th) * 1.25, z + Math.cos(th) * 1.25, 3.1, 0.55, -th, 1.05, undefined, 'prop', false); // comptoir avant
         lightSources.push({ x, y: 2, z, color: 0xffb860, intensity: 10, dist: 7 });
         used.push([x, z]);
         placed++;
@@ -1872,12 +1875,12 @@ export async function buildRealWorld(scene, renderer) {
       if (!freeTram(x, z, 11)) continue;
       const ang = streetDir(x, z) + (rnd() - 0.5) * 0.5;
       props.place('car', x, z, -ang, 1, new THREE.Color(carColors[Math.floor(rnd() * carColors.length)]));
-      collision.addBox(x, z, 4.2, 1.75, ang, 1.5);
+      collision.addBox(x, z, 4.4, 1.88, ang, 1.5);
       used.push([x, z]);
       cars++;
     }
     // barricades de fortune : sacs de sable, barrières, blocs béton, caisses, palettes, jardinières
-    const junk = [['sandbags', 8, [2, 0.5], 0.9], ['crowd', 8, [2, 0.2], 1.1], ['jersey', 6, [2.4, 0.6], 0.82], ['crate', 9, [1.1, 1.1], 1], ['pallet', 6, [1.2, 1], 0.2], ['planter', 10, [1.6, 0.8], 1]];
+    const junk = [['sandbags', 8, [2.2, 0.48], 0.76], ['crowd', 8, [2, 0.2], 1.1], ['jersey', 6, [2.4, 0.6], 0.82], ['crate', 9, [1.1, 1.1], 1], ['pallet', 6, [1.2, 1], 0.2], ['planter', 10, [1.68, 0.88], 0.95]];
     for (const [type, count, [w, d], h] of junk) {
       let n = 0;
       for (const [x, z] of shuffle(randomSpots(80, 2))) {
@@ -1918,7 +1921,8 @@ export async function buildRealWorld(scene, renderer) {
           if (Math.hypot(x - sx, z - sz) > OD.chaletRadius || !freeTram(x, z, 6) || doorDist(x, z) < 6) continue;
           const th = Math.atan2(sx - x, sz - z);
           props.place('chalet', x, z, th);
-          collision.addBox(x, z, 3, 2, -th, 2.6);
+          collision.addBox(x, z, 3.04, 2.04, -th, 2.6);
+          collision.addBox(x + Math.sin(th) * 1.25, z + Math.cos(th) * 1.25, 3.1, 0.55, -th, 1.05, undefined, 'prop', false); // comptoir avant
           lightSources.push({ x, y: 2, z, color: 0xffb860, intensity: 10, dist: 7 });
           used.push([x, z]);
           placed++;
@@ -1930,7 +1934,7 @@ export async function buildRealWorld(scene, renderer) {
         if (!freeTram(x, z, 11) || doorDist(x, z) < 6) continue;
         const ang = streetDir(x, z) + (rndOuter() - 0.5) * 0.5;
         props.place('car', x, z, -ang, 1, new THREE.Color(carColors[Math.floor(rndOuter() * carColors.length)]));
-        collision.addBox(x, z, 4.2, 1.75, ang, 1.5);
+        collision.addBox(x, z, 4.4, 1.88, ang, 1.5);
         used.push([x, z]);
         c++;
       }
@@ -1978,7 +1982,7 @@ export async function buildRealWorld(scene, renderer) {
         if (f.kind === 'kiosk' && wd.dist > 2.8 && freeAt(x, z, 5) && clearProbe(x, z, 1.9)) {
           const th = f.yaw ?? rndExtra() * Math.PI * 2;
           props.place('kiosk', x, z, th);
-          collision.addCircle(x, z, 1.38, 3.8);
+          collision.addCircle(x, z, 1.42, 3.8);
           lightSources.push({ x, y: 2.1, z, color: 0xffc878, intensity: 6, dist: 6 });
           used.push([x, z]);
         } else if (f.kind === 'column' && wd.dist > 2.0 && freeAt(x, z, 4) && clearProbe(x, z, 1.2)) {
@@ -1993,12 +1997,12 @@ export async function buildRealWorld(scene, renderer) {
         } else if (f.kind === 'board' && wd.dist > 1.4 && freeAt(x, z, 3.5) && clearProbe(x, z, 1.0)) {
           const th = wd.dist < 5 ? backTo(wd.ang) + Math.PI / 2 : (f.yaw ?? streetDir(x, z));
           props.place('board', x, z, -th);
-          collision.addBox(x, z, 1.3, 0.25, th, 2.3);
+          collision.addBox(x, z, 1.36, 0.26, th, 2.32);
           used.push([x, z]);
         } else if (f.kind === 'planter' && freeAt(x, z, 3) && clearProbe(x, z, 1.2)) {
           const th = streetDir(x, z);
           props.place('planter', x, z, -th);
-          collision.addBox(x, z, 1.6, 0.8, th, 1, undefined, 'prop', true);
+          collision.addBox(x, z, 1.68, 0.88, th, 0.95, undefined, 'prop', true);
           used.push([x, z]);
         } else if (f.kind === 'bench' && freeAt(x, z, 2.6) && clearProbe(x, z, 1.1)) {
           const th = wd.dist < 4 ? backTo(wd.ang) : (f.yaw ?? rndExtra() * Math.PI * 2);
@@ -2007,7 +2011,7 @@ export async function buildRealWorld(scene, renderer) {
           used.push([x, z]);
         } else if (f.kind === 'bin' && freeAt(x, z, 1.8) && clearProbe(x, z, 0.6)) {
           props.place('bin', x, z, f.yaw ?? rndExtra() * 6);
-          collision.addCircle(x, z, 0.26, 1, undefined, 'prop', true);
+          collision.addCircle(x, z, 0.28, 1, undefined, 'prop', true);
           used.push([x, z]);
         } else if (f.kind === 'bollard' && freeAt(x, z, 1.2) && clearProbe(x, z, 0.45)) {
           props.place('bollard', x, z);

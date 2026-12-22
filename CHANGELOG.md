@@ -2,6 +2,19 @@
 
 Chaque changement est poussé sur `main` (déploiement Render) avec un nouveau numéro de version et sa description ici.
 
+## v0.126.1 (2026-12-22)
+- **Refonte solide des hitboxes d'objets et corrections de bugs de gameplay** :
+  - **Boîtes de collision solides orientées (`OBB`) dans `src/collision.js`** : `addBox` stocke désormais de vraies boîtes solides (`this.boxes`) en plus des segments de navigation/enjambement (`inBox`). Avant, entrer légèrement dans un coin d'objet (statue, caisse, voiture, chalet) pouvait pousser le joueur ou le zombie **vers l'intérieur** et le coincer ; désormais il est toujours repoussé **vers l'extérieur** (même à l'exact centre, `d2 <= 1e-8`). Les tirs descendants (`rayHit`) touchent aussi réellement le **dessus** des objets circulaires (barils, fontaines, kiosques) et des boîtes (caisses, voitures, comptoirs).
+  - **Hitboxes au sol recalées sur les vraies dimensions 3D** (`src/realworld.js`, `src/district/dress.js`) :
+    - **Râteliers à vélos** : alignement/rotation corrigé quand `wd.dist >= 5` (les vélos étaient alignés sur un angle et pivotés sur un autre, avec hitbox désaxée).
+    - **Chalets du marché de Noël** : ajout du comptoir avant (`3,1 × 0,55 × 1,05 m`, auparavant traversable sur `0,55 m`).
+    - **Statues** : socle carré réel `2,2 × 2,2 m` (avant : cercle `r = 1,2`, les 4 coins dépassaient de `0,36 m`).
+    - **Voitures épaves** (`4,4 × 1,88`), **sacs de sable** (`2,2 × 0,48 × 0,76`), **jardinières** (`1,68 × 0,88 × 0,95`), **panneaux** (`1,36 × 0,26 × 2,32`), **kiosques** (`r = 1,42`), **poubelles** (`r = 0,28`).
+  - **Barils explosifs & tirs** (`src/barrels.js`, `src/player.js`) : les zombies devant un baril bloquent désormais la balle avant qu'elle ne déclenche l'explosion ; les tirs à bout portant sur baril clampent `t2 >= 0` ; le lance-grenades teste désormais les obstacles dynamiques (rames de tram/train) pour placer son point de départ.
+  - **Bonus & mouvement** (`src/main.js`, `src/player.js`) : les bonus lâchés (`spawnPowerup`) sont écartés horizontalement des murs/voitures/barils (`r = 0,45 m`) pour rester toujours ramassables, avec contrôle vertical resserré (`2,2 m`) ; correction du bug ligne 608 de `player.js` où `airT`, `jumpSprint` et `vy` étaient commentés par erreur sur le tram/train ; ajout d'un **coyote time** (`0,10 s`) au saut ; remplacement de `THREE.Clock` (déprécié dans Three.js `0.188.0`) par `performance.now()`.
+- Vérifié : 6 tests unitaires Node de collision/OBB/top-cap verts ; `npx vite build` propre (`10,29 s`) ; `npm run audit -- --map strasbourg` (code `0`, `0` fuite, `0` contournement, `0` zone/machine inaccessible, `0` erreur, **285 appels**, **930 862 triangles**, **61 shaders de scène + 3 PMREM**, **384,4 Mo de RAM**, **0,5 ms** médiane).
+- Non vérifié : session longue interactive sur navigateur réel, multijoueur `/mp` sur Render et sensations manette/souris en partie.
+
 ## v0.126.0 (2026-12-22)
 - **Migration vers Three.js `0.188.0` et Phase 1 du moteur WebGPU / TSL** (opt-in via `?renderer=webgpu`, avec fallback automatique `WebGL2 · TSL` ; le rendu WebGL2 actuel reste actif par défaut sans régression) :
   - **Architecture lazy-loadée** (`src/webgpu/index.js`, `src/rendererMode.js`, `vite.config.js`) : les modules WebGPU/TSL sont chargés dynamiquement dans des chunks dédiés (`webgpu-engine` 14 Ko, `three-tsl` 25 Ko, `three-webgpu` 441 Ko) uniquement quand `?renderer=webgpu` est présent. Badge discret en bas à gauche affichant `WebGPU` ou `WebGL2 · TSL` et gestion propre de `onDeviceLost` (`&backend=webgl` disponible en secours explicite).

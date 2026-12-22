@@ -724,7 +724,10 @@ const game = {
     halo.scale.setScalar(0.9);
     grp.add(halo);
 
-    grp.position.set(pos.x, Math.max(terrainY(pos.x, pos.z), pos.y || 0) + 0.9, pos.z);
+    const baseY = Math.max(terrainY(pos.x, pos.z), pos.y || 0);
+    const probe = { x: pos.x, y: baseY, z: pos.z };
+    if (world.collide) world.collide(probe, 0.45);
+    grp.position.set(probe.x, baseY + 0.9, probe.z);
     scene.add(grp);
 
     const pu = {
@@ -733,12 +736,12 @@ const game = {
       grp,
       life: CONFIG.powerups.duration,
       maxLife: CONFIG.powerups.duration,
-      baseY: Math.max(terrainY(pos.x, pos.z), pos.y || 0) + 0.9, // à la hauteur de l'étage où le zombie est tombé (terrasse de la flèche…)
+      baseY: baseY + 0.9, // à la hauteur de l'étage où le zombie est tombé (terrasse de la flèche…)
     };
     this.powerups.push(pu);
 
     if (this.isHost) {
-      this.net?.send({ t: 'pu_spawn', id: puid, type, x: pos.x, y: pos.y || 0, z: pos.z });
+      this.net?.send({ t: 'pu_spawn', id: puid, type, x: probe.x, y: pos.y || 0, z: probe.z });
     }
     return pu;
   },
@@ -1839,7 +1842,7 @@ const game = {
 
       // Ramassage par le joueur local
       const d = Math.hypot(p.pos.x - pu.grp.position.x, p.pos.z - pu.grp.position.z);
-      if (d < 1.7 && Math.abs(p.pos.y + 0.9 - pu.baseY) < 3) { // (même étage : un bonus tombé sur la terrasse ne se ramasse pas depuis la rue)
+      if (d < 1.85 && Math.abs(p.pos.y + 0.9 - pu.baseY) < 2.2) { // (même étage : un bonus tombé sur la terrasse ne se ramasse pas depuis la rue)
         if (this.isClient) {
           if (!pu.pending) { pu.pending = true; this.net?.send({ t: 'pu_pickup', id: pu.id }); }
           pu.grp.visible = false;
@@ -3415,13 +3418,13 @@ function updateMusicMood() {
   sfx.setMood(intensity, inGame && paused);
 }
 
-const clock = new THREE.Clock();
 let shadowFrame = 0;
 let lastFrameMs = 0;
+let lastSimMs = 0;
 function frame(now = performance.now()) {
   requestAnimationFrame(frame);
   // Onglet caché : aucune dépense CPU/GPU de rendu
-  if (document.hidden) return;
+  if (document.hidden) { lastSimMs = now; return; }
   const frozen = !game.isMultiplayer && !game.playing && game.started && !game.over && !q.has('debug');
   const idleUi = !q.has('debug') && (!game.started || game.over || frozen || (!game.isMultiplayer && !!game.gunsmith?.open));
   const capFps = idleUi ? 15 : (Number.isFinite(settings.maxFps) ? settings.maxFps : 60);
@@ -3430,7 +3433,8 @@ function frame(now = performance.now()) {
     if (now - lastFrameMs < minInterval) return;
   }
   lastFrameMs = now;
-  const dt = Math.min(clock.getDelta(), 0.05);
+  const dt = lastSimMs > 0 ? Math.min(Math.max(0.001, (now - lastSimMs) * 0.001), 0.05) : 1 / 60;
+  lastSimMs = now;
   // Solo : le menu pause fige le jeu. En multijoueur la partie continue.
   if (game.started && !game.over && !frozen) game.update(dt);
   else if (frozen) { game.summitFx?.step(dt, true); game.introFrozen?.(); } // le ciel de l'Aube continue pendant la pause du solo (the train intro's rolling sound stops)

@@ -12,7 +12,7 @@ import { lampGeometries } from '../tiles.js';
 // =====================================================================
 
 // footprint of each prop: collision box [w, d, h] (rot 0 = along local x) or circle r
-const SHAPE = { car: { box: [4.3, 1.8, 1.5] }, jersey: { box: [2.4, 0.6, 0.85] }, sandbags: { box: [2.0, 0.7, 0.75] }, crate: { box: [1.1, 1.1, 1.0] } };
+const SHAPE = { car: { box: [4.4, 1.88, 1.5] }, jersey: { box: [2.4, 0.6, 0.85] }, sandbags: { box: [2.2, 0.48, 0.76] }, crate: { box: [1.1, 1.1, 1.0] } };
 
 // D: CONFIG.districts.krutenau; free(x, z, r): is the ground free of footprints / trees within r; entry, keep: [{ x, z, r }] spots to leave alone
 export function planDress({ roads, D, free, entry, keep, lamps = [] }) {

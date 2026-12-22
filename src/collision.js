@@ -9,6 +9,7 @@ export class Collision {
     this.cell = cell;
     this.segs = [];
     this.circles = [];
+    this.boxes = [];    // solid oriented bounding boxes from addBox (prevents inward corner trapping + supports top-cap rayHit)
     this.floors = [];
     this.vaults = [];   // obstacles enjambables : { id, h, segs | circle }
     this.dyn = new Map(); // obstacles DYNAMIQUES (v0.39.0) : clé -> { boxes } ; boîtes orientées qui bougent (rames du tram), mises à jour par leur propriétaire
@@ -86,16 +87,22 @@ export class Collision {
     return it.h === Infinity || y < Math.max(it.h - 0.35, 1.35);
   }
 
-  // Boîte orientée (caisses, voitures, barrières) = 4 segments
+  // Solid oriented bounding box (crates, cars, chalets, benches, barriers, statues, machines):
+  // keeps 4 nav/vault segments marked inBox=true for nav.js & findVault compatibility, while collision
+  // and rayHit test the solid OBB directly (never traps bodies inside, supports top-cap hits).
   addBox(x, z, w, d, rot = 0, h = Infinity, y0 = -Infinity, kind = 'prop', vault = false) {
     const c = Math.cos(rot), s = Math.sin(rot);
-    const pts = [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]]
+    const hx = w / 2, hz = d / 2;
+    const pts = [[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz]]
       .map(([px, pz]) => [x + px * c - pz * s, z + px * s + pz * c]);
     const vid = vault ? this.vaults.length + 1 : 0, segs = [];
     for (let i = 0; i < 4; i++) {
       const a = pts[i], b = pts[(i + 1) % 4];
-      segs.push(this.addSegment(a[0], a[1], b[0], b[1], h, y0, kind, vid));
+      const sg = this.addSegment(a[0], a[1], b[0], b[1], h, y0, kind, vid);
+      sg.inBox = true;
+      segs.push(sg);
     }
+    this.boxes.push({ x, z, hx, hz, c, s, h, y0, kind, vid, off: false, stamp: 0 });
     if (vault) this.vaults.push({ id: vid, h, segs });
   }
 
@@ -162,7 +169,13 @@ export class Collision {
   build() {
     this.grid.clear();
     for (const s of this.segs) {
+      if (s.inBox) continue; // represented by solid OBB in this.boxes
       this._insert(s, Math.min(s.ax, s.bx), Math.min(s.az, s.bz), Math.max(s.ax, s.bx), Math.max(s.az, s.bz));
+    }
+    for (const b of this.boxes) {
+      const ex = Math.abs(b.c) * b.hx + Math.abs(b.s) * b.hz;
+      const ez = Math.abs(b.s) * b.hx + Math.abs(b.c) * b.hz;
+      this._insert(b, b.x - ex, b.z - ez, b.x + ex, b.z + ez);
     }
     for (const c of this.circles) this._insert(c, c.x - c.r, c.z - c.r, c.x + c.r, c.z + c.r);
   }
@@ -187,14 +200,29 @@ export class Collision {
             it.stamp = this.stamp;
             if (!this._blocks(it, py)) continue;
             let cx, cz, rr = radius;
-            if (it.r !== undefined) {
+            if (it.hx !== undefined) {
+              const dx = pos.x - it.x, dz = pos.z - it.z;
+              const lx = it.c * dx + it.s * dz, lz = -it.s * dx + it.c * dz;
+              const clx = Math.max(-it.hx, Math.min(it.hx, lx)), clz = Math.max(-it.hz, Math.min(it.hz, lz));
+              const ex = lx - clx, ez = lz - clz, d2 = ex * ex + ez * ez;
+              if (d2 >= rr * rr) continue;
+              let nx, nz, push;
+              if (d2 > 1e-8) { const d = Math.sqrt(d2); push = rr - d; nx = ex / d; nz = ez / d; }
+              else if (it.hx - Math.abs(lx) < it.hz - Math.abs(lz)) { nx = lx < 0 ? -1 : 1; nz = 0; push = it.hx - Math.abs(lx) + rr; }
+              else { nx = 0; nz = lz < 0 ? -1 : 1; push = it.hz - Math.abs(lz) + rr; }
+              const wx = it.c * nx - it.s * nz, wz = it.s * nx + it.c * nz;
+              pos.x += wx * push; pos.z += wz * push;
+              if (push > bestPush) { bestPush = push; bestKind = it.kind; bnx = wx; bnz = wz; }
+            } else if (it.r !== undefined) {
               cx = it.x; cz = it.z; rr += it.r;
               const dx = pos.x - cx, dz = pos.z - cz;
               const d2 = dx * dx + dz * dz;
-              if (d2 < rr * rr && d2 > 1e-8) {
-                const d = Math.sqrt(d2), push = rr - d;
-                pos.x += (dx / d) * push; pos.z += (dz / d) * push;
-                if (push > bestPush) { bestPush = push; bestKind = it.kind; bnx = dx / d; bnz = dz / d; }
+              if (d2 < rr * rr) {
+                const d = d2 > 1e-8 ? Math.sqrt(d2) : 0;
+                const nx = d > 0 ? dx / d : 1, nz = d > 0 ? dz / d : 0;
+                const push = rr - d;
+                pos.x += nx * push; pos.z += nz * push;
+                if (push > bestPush) { bestPush = push; bestKind = it.kind; bnx = nx; bnz = nz; }
               }
             } else {
               const abx = it.bx - it.ax, abz = it.bz - it.az;
@@ -204,10 +232,13 @@ export class Collision {
               cx = it.ax + abx * t; cz = it.az + abz * t;
               const dx = pos.x - cx, dz = pos.z - cz;
               const d2 = dx * dx + dz * dz;
-              if (d2 < rr * rr && d2 > 1e-8) {
-                const d = Math.sqrt(d2), push = rr - d;
-                pos.x += (dx / d) * push; pos.z += (dz / d) * push;
-                if (push > bestPush) { bestPush = push; bestKind = it.kind; bnx = dx / d; bnz = dz / d; }
+              if (d2 < rr * rr) {
+                let nx = 1, nz = 0, d = 0;
+                if (d2 > 1e-8) { d = Math.sqrt(d2); nx = dx / d; nz = dz / d; }
+                else if (len2 > 1e-8) { const l = Math.sqrt(len2); nx = -abz / l; nz = abx / l; }
+                const push = rr - d;
+                pos.x += nx * push; pos.z += nz * push;
+                if (push > bestPush) { bestPush = push; bestKind = it.kind; bnx = nx; bnz = nz; }
               }
             }
           }
@@ -284,11 +315,42 @@ export class Collision {
           if (it.stamp === this.stamp || it.off) continue;
           it.stamp = this.stamp;
           let t = -1;
-          if (it.r !== undefined) { // cercle
+          if (it.hx !== undefined) { // solid OBB (side + top cap)
+            const px = ox - it.x, pz = oz - it.z;
+            const lx = it.c * px + it.s * pz, lz = -it.s * px + it.c * pz;
+            const dlx = it.c * ux + it.s * uz, dlz = -it.s * ux + it.c * uz;
+            let t0 = 0, t1 = best2d;
+            let hitBox = true;
+            if (Math.abs(dlx) < 1e-9) { if (Math.abs(lx) >= it.hx) hitBox = false; }
+            else { let a = (-it.hx - lx) / dlx, c = (it.hx - lx) / dlx; if (a > c) { const q = a; a = c; c = q; } if (a > t0) t0 = a; if (c < t1) t1 = c; }
+            if (hitBox) {
+              if (Math.abs(dlz) < 1e-9) { if (Math.abs(lz) >= it.hz) hitBox = false; }
+              else { let a = (-it.hz - lz) / dlz, c = (it.hz - lz) / dlz; if (a > c) { const q = a; a = c; c = q; } if (a > t0) t0 = a; if (c < t1) t1 = c; }
+            }
+            if (hitBox && t0 < t1 && t0 < best2d) {
+              const yIn = oy + dy * (t0 / h2);
+              if (yIn >= it.y0 && yIn <= it.h) t = t0;
+              else if (oy > it.h && dy < -1e-6) {
+                const tTop = ((it.h - oy) / dy) * h2;
+                if (tTop > 0 && tTop >= t0 && tTop <= t1) t = tTop;
+              }
+            }
+          } else if (it.r !== undefined) { // cercle (+ couvercle si le rayon descend au-dessus du dessus de l'objet)
             const fx = it.x - ox, fz = it.z - oz;
             const proj = fx * ux + fz * uz;
             const d2 = fx * fx + fz * fz - proj * proj;
-            if (d2 < it.r * it.r && proj > 0) t = proj - Math.sqrt(it.r * it.r - d2);
+            if (d2 < it.r * it.r) {
+              const hw = Math.sqrt(it.r * it.r - d2);
+              if (proj + hw > 0) {
+                const tIn = Math.max(0, proj - hw);
+                const yIn = oy + dy * (tIn / h2);
+                if (yIn >= it.y0 && yIn <= it.h) t = tIn;
+                else if (oy > it.h && dy < -1e-6) {
+                  const tTop = ((it.h - oy) / dy) * h2;
+                  if (tTop > 0 && tTop >= tIn && tTop <= proj + hw) t = tTop;
+                }
+              }
+            }
           } else { // segment
             const ex = it.bx - it.ax, ez = it.bz - it.az;
             const den = ux * ez - uz * ex;
@@ -301,7 +363,7 @@ export class Collision {
           }
           if (t > 0 && t < best2d) {
             const y = oy + dy * (t / h2);
-            if (y >= it.y0 && y <= it.h) best2d = t;
+            if (y >= it.y0 && y <= it.h + 1e-4) best2d = t;
           }
         }
       }
