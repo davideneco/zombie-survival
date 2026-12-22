@@ -130,11 +130,13 @@ export function createFacadeAtlas({ renderer, detailTex, depthBias }) {
             float facDetail = texture2D( tDetail, vMapUv * vec2( 5.0, 3.7 ) ).r;
             float roughMask = smoothstep( 0.20, 0.55, facPbr.b );
             diffuseColor *= sampledDiffuseColor;
-            diffuseColor.rgb *= mix( 1.0, 0.78 + 0.48 * facDetail, roughMask );`)
+            // Grain pierre/crépi + légère humidité pluviale verticale
+            float dampStreak = smoothstep( 0.42, 0.88, texture2D( tDetail, vec2( vMapUv.x * 2.2, vMapUv.y * 0.45 ) ).r );
+            diffuseColor.rgb *= mix( 1.0, (0.76 + 0.50 * facDetail) * (1.0 - 0.14 * dampStreak), roughMask );`)
           .replace('#include <roughnessmap_fragment>', `
-            float roughnessFactor = clamp( facPbr.b * mix( 1.0, 0.86 + 0.28 * facDetail, roughMask ), 0.045, 0.98 );`)
+            float roughnessFactor = clamp( facPbr.b * mix( 0.82, 0.84 + 0.28 * facDetail, roughMask ), 0.035, 0.96 );`)
           .replace('#include <metalnessmap_fragment>', `
-            float metalnessFactor = clamp( facPbr.a, 0.0, 0.95 );`)
+            float metalnessFactor = clamp( mix( max( facPbr.a, 0.35 ), facPbr.a, roughMask ), 0.0, 0.95 );`)
           .replace('#include <normal_fragment_maps>', `
             {
               vec3 q0 = dFdx( -vViewPosition.xyz );
@@ -147,23 +149,26 @@ export function createFacadeAtlas({ renderer, detailTex, depthBias }) {
                 vec3 S = normalize( ( q0 * st1.y - q1 * st0.y ) * sgn + vec3( 1e-6 ) );
                 vec3 T = normalize( ( -q0 * st1.x + q1 * st0.x ) * sgn + vec3( 1e-6 ) );
                 vec3 N = normalize( normal );
-                vec2 nXY = ( facPbr.rg * 2.0 - 1.0 ) * 1.75;
+                vec2 nXY = ( facPbr.rg * 2.0 - 1.0 ) * 2.15;
                 if ( roughMask > 0.02 ) {
                   vec2 dUv = vMapUv * vec2( 5.0, 3.7 );
                   float dX = texture2D( tDetail, dUv + vec2( 0.005, 0.0 ) ).r - facDetail;
                   float dY = texture2D( tDetail, dUv + vec2( 0.0, 0.005 ) ).r - facDetail;
-                  nXY += vec2( dX, dY ) * ( 2.5 * roughMask );
+                  nXY += vec2( dX, dY ) * ( 3.1 * roughMask );
                 }
                 normal = normalize( mat3( S, T, N ) * normalize( vec3( nXY, 1.0 ) ) );
               }
             }`)
           .replace('#include <emissivemap_fragment>', '  vec3 emTex = texture( uFacEmis, vec3( vEmissiveMapUv, vLayer ) ).rgb;\n  totalEmissiveRadiance = mix( totalEmissiveRadiance * emTex, uFloodCol * sampledDiffuseColor.rgb, uFlood[ int( vLayer + 0.5 ) ] );')
           .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-            float glassMask = smoothstep( 0.24, 0.06, facPbr.b );
-            if ( glassMask > 0.01 ) {
-              float ndv = clamp( dot( normal, normalize( vViewPosition ) ), 0.0, 1.0 );
-              float fres = 0.18 + 0.82 * pow( 1.0 - ndv, 3.2 );
-              reflectedLight.indirectSpecular *= 1.0 + glassMask * ( 1.4 + 2.6 * fres );
+            {
+              // Reflective Fresnel glazing: crisp sky/street reflection on smooth window panes, matte stone stays diffused
+              float glassMask = max(1.0 - roughMask, smoothstep(0.24, 0.06, facPbr.b));
+              if (glassMask > 0.02) {
+                float ndv = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
+                float fres = 0.20 + 0.80 * pow(1.0 - ndv, 3.3);
+                reflectedLight.indirectSpecular *= 1.0 + glassMask * (1.25 + 2.75 * fres);
+              }
             }`);
       };
       mat.customProgramCacheKey = () => 'facadeArray';

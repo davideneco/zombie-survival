@@ -2,6 +2,16 @@
 
 Chaque changement est poussé sur `main` (déploiement Render) avec un nouveau numéro de version et sa description ici.
 
+## v0.125.0 (2026-12-22)
+- Refonte photoréaliste progressive dans Three.js (WebGL2) sans aucun shader programme ni appel de dessin supplémentaire en `Normale` :
+  - **Sol et flaques animées** (`src/ground.js`, `src/realworld.js`) : conservation de la vraie `roughnessMap` scannée des pavés Poly Haven, usure des têtes de pavés, assombrissement chromatique humide, occlusion ambiante de contact renforcée (murs, caniveaux, mousse), légers reflets irisés d'huile et **ondes de pluie concentriques animées** orientées en espace caméra (`mat3(viewMatrix)`).
+  - **Façades et vitrages Fresnel** (`src/facadeAtlas.js`) : traces d'humidité pluviale verticales, relief normal Sobel renforcé et reflets Fresnel réalistes sur les vitres tout en gardant la pierre mate.
+  - **Eau de l'Ill** (`src/realworld.js`) : surface bleu-vert profond à fort reflet miroir Fresnel (`roughness: 0.04`, `metalness: 0.82`, `envMapIntensity: 2.2`).
+  - **Ciel atmosphérique** (`src/sky.js`) : diffusion Rayleigh/Mie, nuages volumétriques à 2 couches avec auto-ombrage et liseré lumineux, étoiles scintillantes masquées par les nuages, halo lunaire et solaire affinés et lueur urbaine sodium rasante la nuit.
+  - **Reflets d'ambiance PMREM et post-traitement cinéma en `Haute`** (`src/graphics.js`, `src/config.js`) : bande d'horizon urbaine, double lobe solaire/lunaire et nuages dans la PMREM ; **rayons volumétriques (god rays)** masqués par la profondeur vers le soleil/la lune, brume atmosphérique affinée, **aberration chromatique périphérique** subtile (centre net), **gouttes de pluie glissantes en bord de lentille**, micro-grain linéaire anti-banding, vignettage optique et passage au tone mapping **ACES Filmic** calibré (`exposure: 0.94`, bloom/halo adouci).
+- Vérifié : `npx vite build` propre (9,95 s, 6 chunks, 0 avertissement) ; `npm run audit -- --map strasbourg` (code `0`, **252 appels**, **667 395 triangles**, **60 programmes**, **381 Mo de RAM**, **0,6 ms** médiane, `0` erreur) ; 6 captures headless Chrome (SwiftShader) inspectées visuellement avant et après calibrage (`Normale` nuit, `Haute` nuit/lune/flaques/jour/aube, `0` erreur JS/WebGL).
+- Non vérifié : fluidité FPS réelle sur GPU matériel (notamment `Haute` en plein écran 1080p/1440p), partie longue interactive, mode multijoueur `/mp` sur Render et base Neon réelle.
+
 ## v0.124.0 (2026-12-20)
 - **Découpage du bundle JS (`vite.config.js`)** : séparation en 6 chunks mis en cache indépendamment (`three-core` `688 Ko`, `three-addons` `76 Ko`, `vendor` `154 Ko`, `vehicles` `82 Ko`, `world-systems` `720 Ko`, et `index` réduit de `2,4 Mo` → **`692 Ko`** / `243 Ko` gzip), zéro avertissement de taille ni de dépendance circulaire au build.
 - **Blocage de l'eau dans Krutenau (`src/district/index.js`)** : les polygones d'eau issus des tuiles OSM bloquent désormais la collision et la grille de navigation 1 m (tout en ignorant tout polygone recouvrant un point d'arrivée de pont).

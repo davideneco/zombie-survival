@@ -199,6 +199,7 @@ export function createGround(scene, { mesh, polys, bounds, onIsland, tramDist })
     const U = {
       tSdf: { value: sdf.tex }, tNoise: { value: noise }, uOrigin: { value: new THREE.Vector2(bounds.x0, bounds.z0) }, uSize: { value: new THREE.Vector2(sdf.nx * G.cell, sdf.nz * G.cell) },
       uTexel: { value: 1 / sdf.nx }, uCell: { value: G.cell },
+      uTime: { value: 0 },
       uApron: { value: new THREE.Vector4(G.apron, G.kerb, G.gutter, G.apron + G.kerb + G.gutter) }, // .w : largeur totale du trottoir (pas de flaque dessus)
       uPuddle: { value: new THREE.Vector4(G.puddle.from, G.puddle.to, G.puddle.reflect, G.puddle.darken) },
     };
@@ -209,11 +210,25 @@ export function createGround(scene, { mesh, polys, bounds, onIsland, tramDist })
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 vGPos;
-        uniform sampler2D tSdf; uniform sampler2D tNoise; uniform vec2 uOrigin; uniform vec2 uSize; uniform float uTexel; uniform float uCell;
+        uniform sampler2D tSdf; uniform sampler2D tNoise; uniform vec2 uOrigin; uniform vec2 uSize; uniform float uTexel; uniform float uCell; uniform float uTime;
         uniform vec4 uApron; uniform vec4 uPuddle;
-        float gSd; float gApron; float gKerb; float gGutter; float gPud; float gWet; float gCobbleLum;
+        float gSd; float gApron; float gKerb; float gGutter; float gPud; float gWet; float gCobbleLum; float gStain;
         float sdfAt(vec2 p) { return texture2D(tSdf, (p - uOrigin) / uSize).r * ${SDF_RANGE.toFixed(1)} + (${SDF_MIN.toFixed(1)}); }
-        float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }`)
+        float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        // Ondes de pluie concentriques animées dans les flaques (0 appel GPU supplémentaire)
+        vec2 rainRipple(vec2 wp, float t) {
+          vec2 cell = floor(wp * 0.9);
+          vec2 local = fract(wp * 0.9) - 0.5;
+          vec2 grad = vec2(0.0);
+          float h = h21(cell);
+          float phase = fract(t * (0.45 + 0.35 * h) + h * 7.3);
+          vec2 center = (vec2(h21(cell + 1.7), h21(cell + 5.3)) - 0.5) * 0.52;
+          vec2 dv = local - center;
+          float d = length(dv) + 1e-4;
+          float ring = sin((d - phase * 0.42) * 58.0) * exp(-abs(d - phase * 0.42) * 16.0) * (1.0 - phase) * step(d, 0.46);
+          grad += (dv / d) * ring * 0.085;
+          return grad;
+        }`)
       .replace('#include <map_fragment>', `#include <map_fragment>
         {
           vec2 gp = vGPos.xz;
@@ -225,54 +240,68 @@ export function createGround(scene, { mesh, polys, bounds, onIsland, tramDist })
           float nL = texture2D(tNoise, gp / 90.0).r, nM = texture2D(tNoise, gp / 23.0 + 0.37).g, nF = texture2D(tNoise, gp / 5.5 + 0.61).b, nG = texture2D(tNoise, gp / 1.3).a;
           // rupture de la répétition des pavés : luminosité d'une seconde échelle, désalignée
           float l2 = dot(texture2D(map, vMapUv * 0.31 + vec2(0.17, 0.43)).rgb, vec3(0.333));
-          diffuseColor.rgb *= 0.78 + 0.5 * clamp(l2 * 1.6, 0.0, 1.0) * 0.8;
-          // variation à grande échelle : plus clair / plus sombre, un peu plus chaud ou plus froid
-          diffuseColor.rgb *= vec3(0.80 + 0.40 * nL) * mix(vec3(0.96, 1.0, 1.06), vec3(1.07, 1.0, 0.92), smoothstep(0.3, 0.7, nM));
-          // occlusion ambiante de contact au pied des murs et bordures (SDF) : ancre les immeubles au sol
-          float wallAo = mix(0.44, 1.0, smoothstep(0.0, 2.5, max(0.0, gSd)));
-          float gutterAo = 1.0 - 0.22 * exp(-pow((gSd - uApron.w) * 1.9, 2.0));
+          diffuseColor.rgb *= 0.80 + 0.46 * clamp(l2 * 1.6, 0.0, 1.0) * 0.82;
+          // variation à grande échelle : plus clair / plus sombre, contraste chaud/froid réaliste
+          diffuseColor.rgb *= vec3(0.80 + 0.42 * nL) * mix(vec3(0.94, 0.99, 1.07), vec3(1.08, 1.0, 0.91), smoothstep(0.28, 0.72, nM));
+          // occlusion ambiante de contact renforcée au pied des murs et bordures (SDF)
+          float wallAo = mix(0.38, 1.0, smoothstep(0.0, 2.8, max(0.0, gSd)));
+          float gutterAo = 1.0 - 0.28 * exp(-pow((gSd - uApron.w) * 1.8, 2.0));
           diffuseColor.rgb *= wallAo * gutterAo;
-          // mousse au pied des murs
-          float nearWall = 1.0 - smoothstep(0.4, 4.0, gSd);
-          float moss = smoothstep(0.6, 0.8, nM * 0.6 + nF * 0.4) * nearWall * step(0.0, gSd);
-          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.62, 0.8, 0.46) + vec3(0.01, 0.02, 0.0), moss * 0.7);
-          // taches (huile, saleté)
-          float stain = smoothstep(0.7, 0.88, nF * 0.65 + nG * 0.35) * smoothstep(0.35, 0.6, nM);
-          diffuseColor.rgb *= 1.0 - 0.5 * stain;
+          // mousse humide au pied des murs
+          float nearWall = 1.0 - smoothstep(0.4, 4.2, gSd);
+          float moss = smoothstep(0.58, 0.78, nM * 0.6 + nF * 0.4) * nearWall * step(0.0, gSd);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.56, 0.78, 0.40) + vec3(0.008, 0.018, 0.0), moss * 0.75);
+          // taches (huile, saleté urbaine)
+          float stain = smoothstep(0.68, 0.88, nF * 0.65 + nG * 0.35) * smoothstep(0.34, 0.6, nM);
+          gStain = stain;
+          diffuseColor.rgb *= 1.0 - 0.54 * stain;
           gApron = 0.0; gKerb = 0.0; gGutter = 0.0; // (le trottoir est un maillage à part : buildApron)
-          // flaques : bruit seuillé (bord irrégulier), seulement en terrain dégagé ; anneau humide autour
+          // flaques étendues et zones mouillées réfléchissantes
           float pn = nL * 0.45 + nM * 0.4 + nF * 0.15;
-          float openG = smoothstep(uApron.w, uApron.w + 0.6, gSd);
+          float openG = smoothstep(uApron.w - 0.1, uApron.w + 0.5, gSd);
           float pd = smoothstep(uPuddle.x, uPuddle.y, pn + (nG - 0.5) * 0.04) * openG * (1.0 - gKerb);
           gPud = pd;
-          gWet = smoothstep(uPuddle.x - 0.08, uPuddle.y, pn) * openG;
-          diffuseColor.rgb *= 1.0 - 0.30 * gWet;           // pavé mouillé : plus sombre
+          gWet = smoothstep(uPuddle.x - 0.14, uPuddle.y, pn) * openG;
+          // La pierre mouillée s'assombrit et gagne en saturation chromatique
+          vec3 wetTint = pow(max(diffuseColor.rgb, vec3(0.001)), vec3(1.16)) * (1.0 - 0.34 * gWet);
+          diffuseColor.rgb = mix(diffuseColor.rgb, wetTint, gWet);
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * uPuddle.w, pd);
         }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        // Pavés usés plus lisses au sommet, joints sablonneux mats
-        float stoneCrown = smoothstep(0.18, 0.46, gCobbleLum);
-        roughnessFactor = mix(0.95, 0.60, stoneCrown);
+        // Conserve la vraie roughnessMap scannée (cobble/rough.jpg) + usure lisse des têtes de pavés
+        float stoneCrown = smoothstep(0.18, 0.48, gCobbleLum);
+        roughnessFactor = clamp(roughnessFactor * mix(1.08, 0.72, stoneCrown), 0.18, 0.98);
         roughnessFactor = mix(roughnessFactor, 0.5, gApron * 0.7);
-        roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.58, gWet);
-        roughnessFactor = mix(roughnessFactor, 0.038, gPud);`)
+        roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.42, gWet);
+        roughnessFactor = mix(roughnessFactor, 0.025, gPud);`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         {
-          // Micro-relief directionnel des pavés (dérivées écran de la luminance des pierres)
+          // Micro-relief directionnel des pavés combiné à la normalMap réelle
           float cDx = dFdx(gCobbleLum);
           float cDy = dFdy(gCobbleLum);
           vec3 vRight = normalize(dFdx(-vViewPosition.xyz) + vec3(1e-6));
           vec3 vUp = normalize(dFdy(-vViewPosition.xyz) + vec3(1e-6));
-          vec3 cobbleN = normalize(normal - (vRight * cDx + vUp * cDy) * (3.2 * (1.0 - gPud)));
-          vec3 waterNorm = nonPerturbedNormal + vec3(sin(vGPos.x * 5.0 + vGPos.z * 3.5) * 0.022, 0.0, cos(vGPos.z * 5.0 - vGPos.x * 3.5) * 0.022) * gPud;
-          normal = normalize(mix(cobbleN, normalize(waterNorm), clamp(gApron * 0.85 + gKerb * 0.5 + gPud * 0.94, 0.0, 1.0)));
+          vec3 cobbleN = normalize(normal - (vRight * cDx + vUp * cDy) * (2.6 * (1.0 - gPud)));
+          vec2 rip = gPud > 0.02 ? (rainRipple(vGPos.xz, uTime) + rainRipple(vGPos.xz * 1.63 + 4.1, uTime + 1.37) * 0.7) : vec2(0.0);
+          vec3 wRip = vec3(rip.x + sin(vGPos.x * 4.5 + uTime * 0.7) * 0.010, 0.0, rip.y + cos(vGPos.z * 4.5 - uTime * 0.6) * 0.010) * gPud;
+          vec3 waterNorm = normalize(nonPerturbedNormal + (mat3(viewMatrix) * wRip));
+          normal = normalize(mix(cobbleN, waterNorm, clamp(gApron * 0.85 + gKerb * 0.5 + gPud * 0.96, 0.0, 1.0)));
         }`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-        float gNdv = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
-        float gFres = 0.25 + 0.75 * pow(1.0 - gNdv, 3.5);
-        reflectedLight.indirectSpecular *= 1.0 + gPud * uPuddle.z * gFres + gWet * 0.45 * gFres;`);
+        {
+          float gNdv = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
+          float gFres = 0.22 + 0.78 * pow(1.0 - gNdv, 3.8);
+          // Reflets miroir Fresnel nets dans les flaques et pavés humides
+          reflectedLight.indirectSpecular *= 1.0 + gPud * (uPuddle.z * 0.95) * gFres + gWet * 0.55 * gFres;
+          // Légère iridescence irisée sur les flaques tachées d'huile
+          float oil = gStain * gPud * 0.16;
+          if (oil > 0.002) {
+            vec3 irid = 0.5 + 0.5 * cos(6.28318 * (gNdv * 2.2 + vec3(0.0, 0.33, 0.67)));
+            reflectedLight.indirectSpecular += irid * oil * gFres;
+          }
+        }`);
   };
-  mat.customProgramCacheKey = () => 'ground-v1';
+  mat.customProgramCacheKey = () => 'ground-v2';
   mat.needsUpdate = true;
 
   // ---- plaques d'égout : une grille de 34 m, un point par cellule (hachage), seulement sur chaussée ouverte de l'île, loin des rails

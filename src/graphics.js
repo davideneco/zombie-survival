@@ -62,6 +62,8 @@ const POST_FRAG = /* glsl */`
   uniform sampler2D tDiffuse; uniform sampler2D tLut; uniform float uGrade;
   uniform float uNvg; uniform float uTime;
   uniform vec2 uInvSize; uniform float uSharpen;
+  uniform vec2 uLightScreen; uniform float uRayStrength; uniform vec3 uRayCol;
+  uniform float uCa; uniform float uRainLens; uniform float uGrain; uniform float uVignette;
   #ifdef USE_AO
   uniform sampler2D tAo; uniform float uAoStrength;
   uniform sampler2D tDepth; uniform vec2 uNearFar; uniform vec3 uHazeCol; uniform float uHaze;
@@ -79,33 +81,97 @@ const POST_FRAG = /* glsl */`
     vec3 d = texture2D(tLut, vec2((b1 * 32.0 + c.r * 31.0 + 0.5) / 1024.0, y)).rgb;
     return mix(a, d, f);
   }
+  float pHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  // Subtle edge-only sliding rain droplets on camera lens (keeps center sightline crisp)
+  vec2 lensDrops(vec2 uv, float t, float edgeMask) {
+    if (edgeMask < 0.01) return vec2(0.0);
+    vec2 g = uv * vec2(14.0, 8.0);
+    vec2 id = floor(g);
+    vec2 gv = fract(g) - 0.5;
+    float n = pHash(id);
+    if (n < 0.62) return vec2(0.0);
+    float speed = 0.08 + fract(n * 19.7) * 0.14;
+    float y = fract(t * speed + n * 5.3) - 0.5;
+    float x = sin((t * 0.35 + n * 13.0) + y * 5.0) * 0.18 + (fract(n * 7.1) - 0.5) * 0.36;
+    vec2 dv = gv - vec2(x, -y);
+    dv.y *= 0.72;
+    float d = length(dv);
+    float r = 0.065 + 0.05 * fract(n * 31.3);
+    float m = smoothstep(r, r * 0.25, d) * edgeMask;
+    return -dv * m * 0.11;
+  }
   void main() {
-    // l'image est DÉJÀ tone-mappée (voir makePost) : micro-netteté, SSAO, perspective atmosphérique, halo, sRGB, LUT
-    vec4 base = texture2D(tDiffuse, vUv);
+    vec2 centered = vUv - 0.5;
+    float r2 = dot(centered, centered);
+    float edgeMask = smoothstep(0.10, 0.34, r2);
+    vec2 sampleUv = vUv;
+    float dropHighlight = 0.0;
+    if (uRainLens > 0.002 && edgeMask > 0.005) {
+      vec2 dOff = lensDrops(vUv, uTime, edgeMask * uRainLens);
+      sampleUv = clamp(vUv + dOff, vec2(0.001), vec2(0.999));
+      dropHighlight = length(dOff) * 3.8;
+    }
+    // Image is ALREADY tone-mapped (see makePost): subtle peripheral CA, micro-sharpen, SSAO, mist, god rays, halo, sRGB, LUT, grain, vignette
+    vec4 base = texture2D(tDiffuse, sampleUv);
+    if (uCa > 0.0001 && edgeMask > 0.005) {
+      vec2 caOff = centered * (uCa * r2);
+      base.r = texture2D(tDiffuse, clamp(sampleUv + caOff, vec2(0.001), vec2(0.999))).r;
+      base.b = texture2D(tDiffuse, clamp(sampleUv - caOff, vec2(0.001), vec2(0.999))).b;
+    }
     if (uSharpen > 0.001) {
-      vec3 n = texture2D(tDiffuse, vUv + vec2(0.0, uInvSize.y)).rgb;
-      vec3 s = texture2D(tDiffuse, vUv - vec2(0.0, uInvSize.y)).rgb;
-      vec3 e = texture2D(tDiffuse, vUv + vec2(uInvSize.x, 0.0)).rgb;
-      vec3 w = texture2D(tDiffuse, vUv - vec2(uInvSize.x, 0.0)).rgb;
+      vec3 n = texture2D(tDiffuse, clamp(sampleUv + vec2(0.0, uInvSize.y), vec2(0.001), vec2(0.999))).rgb;
+      vec3 s = texture2D(tDiffuse, clamp(sampleUv - vec2(0.0, uInvSize.y), vec2(0.001), vec2(0.999))).rgb;
+      vec3 e = texture2D(tDiffuse, clamp(sampleUv + vec2(uInvSize.x, 0.0), vec2(0.001), vec2(0.999))).rgb;
+      vec3 w = texture2D(tDiffuse, clamp(sampleUv - vec2(uInvSize.x, 0.0), vec2(0.001), vec2(0.999))).rgb;
       vec3 blur4 = (n + s + e + w) * 0.25;
       base.rgb = clamp(base.rgb + (base.rgb - blur4) * uSharpen, 0.0, 4.0);
     }
     #ifdef USE_AO
-    float ao = texture2D(tAo, vUv).r;
+    float ao = texture2D(tAo, sampleUv).r;
     base.rgb *= mix(1.0, ao, uAoStrength);
     if (uHaze > 0.001) {
-      float rawD = texture2D(tDepth, vUv).r;
+      float rawD = texture2D(tDepth, sampleUv).r;
       if (rawD < 0.9994) {
         float zNdc = rawD * 2.0 - 1.0;
         float linZ = (2.0 * uNearFar.x * uNearFar.y) / (uNearFar.y + uNearFar.x - zNdc * (uNearFar.y - uNearFar.x));
-        float hf = smoothstep(38.0, 165.0, linZ) * uHaze;
+        float hf = smoothstep(30.0, 160.0, linZ) * uHaze;
         base.rgb = mix(base.rgb, uHazeCol, hf);
       }
     }
+    // Depth-masked volumetric god rays (6-tap radial march toward sun/moon screen position, 0 extra passes)
+    if (uRayStrength > 0.002) {
+      vec2 deltaUv = (uLightScreen - sampleUv) * (0.145);
+      vec2 rUv = sampleUv;
+      float jitter = pHash(gl_FragCoord.xy + fract(uTime) * 13.7) * 0.45;
+      rUv += deltaUv * jitter;
+      float illum = 0.0;
+      float weight = 0.30;
+      for (int i = 0; i < 6; i++) {
+        rUv += deltaUv;
+        if (rUv.x < 0.0 || rUv.x > 1.0 || rUv.y < 0.0 || rUv.y > 1.0) break;
+        float sd = texture2D(tDepth, rUv).r;
+        illum += step(0.9985, sd) * weight;
+        weight *= 0.80;
+      }
+      base.rgb += uRayCol * illum * uRayStrength;
+    }
     #endif
     #ifdef HALO
-    base.rgb += texture2D(tHalo, vUv).rgb * uHalo;
+    base.rgb += texture2D(tHalo, sampleUv).rgb * uHalo;
     #endif
+    if (dropHighlight > 0.001) {
+      base.rgb += vec3(0.75, 0.84, 0.98) * min(dropHighlight, 0.22);
+    }
+    // Subtle linear micro film grain weighted toward darks to eliminate banding
+    if (uGrain > 0.0005) {
+      float lumL = dot(base.rgb, vec3(0.2126, 0.7152, 0.0722));
+      float gn = pHash(gl_FragCoord.xy + fract(uTime * 1.7) * 173.3) - 0.5;
+      base.rgb = max(base.rgb + gn * uGrain * (0.35 + 0.65 * (1.0 - min(lumL, 1.0))), 0.0);
+    }
+    // Soft optical lens vignette
+    if (uVignette > 0.001) {
+      base.rgb *= 1.0 - smoothstep(0.18, 0.72, r2) * uVignette;
+    }
     gl_FragColor = sRGBTransferOETF(base);
     gl_FragColor.rgb = mix(gl_FragColor.rgb, lutSample(gl_FragColor.rgb), uGrade);
     if (uNvg > 0.001) {
@@ -259,26 +325,42 @@ export function createGraphics({ renderer, scene, camera, hemi, moon, settings }
   const buildEnv = (k = 0) => {
     const E = G().env, x = envCanvas.getContext('2d'), W = 512, H = 256;
     const gr = x.createLinearGradient(0, 0, 0, H);
-    gr.addColorStop(0, pickCss(E.top, k)); gr.addColorStop(0.38, pickCss(E.mid, k)); gr.addColorStop(0.49, pickCss(E.horizon, k)); gr.addColorStop(0.55, pickCss(E.ground, k)); gr.addColorStop(1, pickCss(E.ground, k));
+    gr.addColorStop(0, pickCss(E.top, k));
+    gr.addColorStop(0.35, pickCss(E.mid, k));
+    gr.addColorStop(0.485, pickCss(E.horizon, k));
+    gr.addColorStop(0.515, '#191a20'); // Subtle dark skyline bounce band for crisp glass/car horizon contrast
+    gr.addColorStop(0.58, pickCss(E.ground, k));
+    gr.addColorStop(1, pickCss(E.ground, k));
     x.globalCompositeOperation = 'source-over'; x.fillStyle = gr; x.fillRect(0, 0, W, H);
-    const glowK = 1 - sm(Math.min(1, k * 1.4)); // les lampadaires s'éteignent à l'aube
+    const glowK = 1 - sm(Math.min(1, k * 1.4)); // street lamps fade out at dawn
     const blob = (u, v, r, col, a) => { const g = x.createRadialGradient(u, v, 0, u, v, r); g.addColorStop(0, col.replace('A', a)); g.addColorStop(1, col.replace('A', 0)); x.fillStyle = g; x.fillRect(u - r, v - r, r * 2, r * 2); };
-    // Bande nuageuse claire + lobe solaire de jour pour des reflets crédibles dans les vitres et carrosseries
-    if (k > 0.15) {
-      const dayK = sm(Math.min(1, (k - 0.15) / 0.75));
-      for (let i = 0; i < 8; i++) {
-        const cu = ((i + 0.35 + Math.sin(i * 4.7) * 0.25) / 8) * W;
-        const cv = H * (0.28 + 0.12 * Math.cos(i * 3.1));
-        blob(cu, cv, 42 + (i % 3) * 18, 'rgba(255,252,245,A)', 0.42 * dayK);
+    // Crisp bright cloud deck & dual-lobe solar glare for realistic reflections on wet stone, windows, cars, and Ill river
+    if (k > 0.12) {
+      const dayK = sm(Math.min(1, (k - 0.12) / 0.72));
+      for (let i = 0; i < 12; i++) {
+        const cu = ((i + 0.35 + Math.sin(i * 4.7) * 0.25) / 12) * W;
+        const cv = H * (0.20 + 0.18 * Math.cos(i * 3.1));
+        blob(cu, cv, 38 + (i % 4) * 16, 'rgba(255,252,248,A)', 0.48 * dayK);
       }
-      blob(W * 0.62, H * (0.46 - 0.18 * dayK), 56, 'rgba(255,244,218,A)', 0.95 * dayK);
+      // Broad solar scatter + crisp specular sun core
+      const sx = W * 0.62, sy = H * (0.46 - 0.19 * dayK);
+      blob(sx, sy, 84, 'rgba(255,232,192,A)', 0.52 * dayK);
+      blob(sx, sy, 24, 'rgba(255,252,240,A)', 1.0 * dayK);
     }
-    if (glowK > 0.01) for (let i = 0; i < E.lamps; i++) { // lueurs sodium au ras de l'horizon, à des azimuts fixes
-      const u = ((i + 0.5 + Math.sin(i * 12.9898) * 0.3) / E.lamps) * W; blob(u, H * (0.5 + 0.02 * Math.sin(i * 7.1)), 30 + (i % 3) * 10, 'rgba(255,175,85,A)', E.lampStrength * glowK);
+    if (glowK > 0.01) {
+      for (let i = 0; i < E.lamps; i++) { // warm sodium pools along horizon + slight street bounce below horizon
+        const u = ((i + 0.5 + Math.sin(i * 12.9898) * 0.3) / E.lamps) * W;
+        const v = H * (0.5 + 0.018 * Math.sin(i * 7.1));
+        blob(u, v, 34 + (i % 3) * 12, 'rgba(255,172,82,A)', E.lampStrength * glowK);
+        blob(u, v + 12, 26, 'rgba(180,105,46,A)', E.lampStrength * 0.32 * glowK);
+      }
     }
     const mu = ((G().sky.moonAzimuth / (Math.PI * 2)) + 0.5) * W, mv = H * (0.5 - G().sky.moonElevation / Math.PI);
     const moonK = 1 - sm(Math.min(1, k / 0.35));
-    if (moonK > 0.01) blob(mu, mv, 44, 'rgba(170,195,255,A)', E.moonStrength * moonK);
+    if (moonK > 0.01) {
+      blob(mu, mv, 64, 'rgba(150,185,255,A)', E.moonStrength * 0.65 * moonK);
+      blob(mu, mv, 18, 'rgba(225,238,255,A)', E.moonStrength * moonK);
+    }
     const tex = new THREE.CanvasTexture(envCanvas); tex.colorSpace = THREE.SRGBColorSpace;
     api.envTarget = pmrem.fromEquirectangular(tex, api.envTarget); // même cible réécrite : env.texture reste valide
     tex.dispose();
@@ -313,14 +395,18 @@ export function createGraphics({ renderer, scene, camera, hemi, moon, settings }
     const defines = {};
     if (halo) defines.HALO = 1;
     if (useAo) defines.USE_AO = 1;
+    const P = G().post;
     const mat = new THREE.RawShaderMaterial({
       uniforms: {
         tDiffuse: { value: rt.texture }, tLut: { value: lut }, uGrade: { value: 1 }, uNvg: { value: 0 }, uTime: { value: 0 },
-        uInvSize: { value: new THREE.Vector2(1 / size.x, 1 / size.y) }, uSharpen: { value: G().post.sharpen ?? 0.14 },
+        uInvSize: { value: new THREE.Vector2(1 / size.x, 1 / size.y) }, uSharpen: { value: P.sharpen ?? 0.16 },
+        uLightScreen: { value: new THREE.Vector2(0.5, 0.72) }, uRayStrength: { value: 0 }, uRayCol: { value: new THREE.Color(0xdce8ff) },
+        uCa: { value: P.ca ?? 0.0045 }, uRainLens: { value: P.rainLens ?? 0.45 },
+        uGrain: { value: P.grain ?? 0.016 }, uVignette: { value: P.vignette ?? 0.22 },
         tHalo: { value: null }, uHalo: { value: H.intensity },
         tAo: { value: null }, uAoStrength: { value: AO?.strength ?? 0.72 },
         tDepth: { value: depthTex }, uNearFar: { value: new THREE.Vector2(camera.near, camera.far) },
-        uHazeCol: { value: new THREE.Color(0x9ab4cc) }, uHaze: { value: G().post.haze ?? 0.18 },
+        uHazeCol: { value: new THREE.Color(0x9ab4cc) }, uHaze: { value: P.haze ?? 0.22 },
       },
       defines, vertexShader: POST_VERT, fragmentShader: POST_FRAG, depthTest: false, depthWrite: false,
     });
@@ -500,6 +586,9 @@ export function createGraphics({ renderer, scene, camera, hemi, moon, settings }
   };
 
   // ------------------------------------------------------------ rendu (remplace renderer.render(scene, camera))
+  // Pre-allocated scratch vectors for screen-space volumetric god rays (zero GC per frame)
+  const _lDir = new THREE.Vector3(), _cFwd = new THREE.Vector3(), _lProj = new THREE.Vector3();
+  const _rayNight = new THREE.Color(0x8bb0ee), _rayDay = new THREE.Color(0xffdfa8);
   renderer.info.autoReset = false; // les statistiques (appels, triangles) couvrent la scène ET la passe finale
   api.render = () => {
     renderer.info.reset();
@@ -507,6 +596,32 @@ export function createGraphics({ renderer, scene, camera, hemi, moon, settings }
     const P = api.post;
     renderer.setRenderTarget(P.rt);
     renderer.render(scene, camera);
+    const PC = G().post, U = P.mat.uniforms;
+    U.uSharpen.value = PC.sharpen ?? 0.16;
+    U.uHaze.value = PC.haze ?? 0.22;
+    U.uCa.value = PC.ca ?? 0.0045;
+    U.uRainLens.value = (PC.rainLens ?? 0.45) * (1 - 0.55 * api.skyK); // slightly stronger raindrops in dark/overcast mood
+    U.uGrain.value = PC.grain ?? 0.016;
+    U.uVignette.value = PC.vignette ?? 0.22;
+    // Project active sun/moon light direction (matches sky.js) into UV coordinates for god rays
+    const el = G().sky.moonElevation, az = G().sky.moonAzimuth;
+    const dayK = api.skyK;
+    _lDir.set(
+      Math.cos(el) * Math.cos(az) * (1 - dayK) + 0.58 * dayK,
+      Math.sin(el) * (1 - dayK) + (0.18 + 0.30 * dayK) * dayK,
+      Math.cos(el) * Math.sin(az) * (1 - dayK) - 0.64 * dayK
+    ).normalize();
+    camera.getWorldDirection(_cFwd);
+    const facing = _cFwd.dot(_lDir);
+    if (facing > 0.12 && (PC.rays ?? 0) > 0.001) {
+      _lProj.copy(camera.position).addScaledVector(_lDir, 220).project(camera);
+      U.uLightScreen.value.set(_lProj.x * 0.5 + 0.5, _lProj.y * 0.5 + 0.5);
+      const vis = Math.min(1, (facing - 0.12) / 0.55);
+      U.uRayStrength.value = (PC.rays ?? 0.16) * vis * vis * (0.78 + 0.48 * dayK);
+      U.uRayCol.value.copy(_rayNight).lerp(_rayDay, dayK);
+    } else {
+      U.uRayStrength.value = 0;
+    }
     const AO = P.ao;
     if (AO) {
       const tanHalfFov = Math.tan((camera.fov * Math.PI) / 360);

@@ -236,7 +236,8 @@ export async function buildRealWorld(scene, renderer) {
     waterNormal = rippleNormalMap();
     waterNormal.repeat.set(1 / 6, 1 / 6);
     waterMat = new THREE.MeshStandardMaterial({
-      color: 0x0f2a3c, roughness: 0.08, metalness: 0.6, normalMap: waterNormal, normalScale: new THREE.Vector2(0.6, 0.6),
+      color: 0x0a2232, roughness: 0.04, metalness: 0.82, envMapIntensity: 2.2,
+      normalMap: waterNormal, normalScale: new THREE.Vector2(0.95, 0.95),
       side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     });
     const WATER_Y = terrainOn() ? terrainWaterY() : 0.04; // l'eau reste à niveau fixe : les berges descendent jusqu'à elle
@@ -2515,6 +2516,7 @@ export async function buildRealWorld(scene, renderer) {
         if (d.opening >= 1) openingDoors.splice(i, 1);
       }
       if (waterNormal) { waterNormal.offset.x += dt * 0.004; waterNormal.offset.y += dt * 0.0025; }
+      if (groundApi?.uniforms?.uTime) groundApi.uniforms.uTime.value += dt;
       tramInfo?.update(dt); // feux des portes sur les voies (vert une fois la porte ouverte)
       lightTimer -= dt;
       if (py != null) lightY = py;

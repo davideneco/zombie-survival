@@ -30,38 +30,87 @@ const FRAG = /* glsl */`
   }
   float fbm(vec2 p) {
     float a = 0.5, s = 0.0;
-    for (int i = 0; i < 4; i++) { s += a * vnoise(p); p = p * 2.03 + vec2(17.0, 9.0); a *= 0.5; }
+    for (int i = 0; i < 5; i++) { s += a * vnoise(p); p = p * 2.03 + vec2(17.0, 9.0); a *= 0.5; }
     return s;
   }
 
   void main() {
     vec3 d = normalize(vDir);
+    float up = max(d.y, 0.0);
     float v = asin(clamp(d.y, -1.0, 1.0)) / 3.14159265 + 0.5; // 1 au zénith, 0.5 à l'horizon
-    vec3 col = v > 0.45 ? mix(uMid, uTop, (v - 0.45) / 0.55) : mix(uBot, uMid, v / 0.45);
+    vec3 col = v > 0.45 ? mix(uMid, uTop, pow((v - 0.45) / 0.55, 0.85)) : mix(uBot, uMid, v / 0.45);
 
-    float md = max(dot(d, uMoonDir), 0.0);
-    // nuages : plan projeté, deux couches qui dérivent à des vitesses différentes
+    // Diffusion atmosphérique de Rayleigh + voile d'horizon réaliste
+    float horizonBand = exp(-up * 6.5);
+    vec3 sunDir = normalize(vec3(0.58, mix(0.18, 0.48, uDay), -0.64));
+    vec3 lightDir = normalize(mix(uMoonDir, sunDir, uDay));
+    float ld = max(dot(d, lightDir), 0.0);
+    float mie = pow(ld, 10.0) * 0.22 + pow(ld, 52.0) * 0.36;
+    vec3 mieCol = mix(vec3(0.10, 0.16, 0.30), vec3(0.95, 0.78, 0.56), uDay);
+    col += mieCol * mie * (0.20 + 0.65 * horizonBand);
+    col = mix(col, mix(vec3(0.025, 0.038, 0.072), vec3(0.62, 0.74, 0.88), uDay), horizonBand * 0.30);
+
+    // Nuages volumétriques (2 couches + liseré argenté / sous-face ombrée)
     float dens = 0.0;
+    float md = max(dot(d, uMoonDir), 0.0);
     if (uCloud > 0.0 && d.y > 0.0) {
-      vec2 cp = d.xz / (d.y + 0.3);
-      float c1 = fbm(cp * 1.5 + vec2(uTime * 0.010, uTime * 0.004));
-      float c2 = fbm(cp * 3.6 + vec2(-uTime * 0.016, uTime * 0.006) + 7.0);
-      dens = smoothstep(0.46, 0.80, c1 * 0.78 + c2 * 0.34) * smoothstep(0.03, 0.30, d.y) * uCloud;
-      vec3 night = uCloudNight * (1.0 + 3.0 * pow(md, 14.0) * uMoon);
-      vec3 day = mix(uMid * 1.25 + 0.1, vec3(1.0), 0.65);
-      vec3 cc = mix(night, day, uDay) * (0.75 + 0.5 * c2);
-      col = mix(col, cc, dens * 0.82);
+      vec2 cp = d.xz / (d.y + 0.26);
+      vec2 drift1 = vec2(uTime * 0.0085, uTime * 0.0038);
+      vec2 drift2 = vec2(-uTime * 0.014, uTime * 0.0052) + 7.0;
+      float c1 = fbm(cp * 1.45 + drift1);
+      float c2 = fbm(cp * 3.4 + drift2);
+      float cRaw = c1 * 0.74 + c2 * 0.36;
+      dens = smoothstep(0.45, 0.82, cRaw) * smoothstep(0.025, 0.26, d.y) * uCloud;
+      // Gradient vers la source lumineuse pour l'auto-ombrage du nuage
+      vec2 lStep = normalize(lightDir.xz + vec2(1e-4)) * 0.14;
+      float cLit = fbm((cp + lStep) * 1.45 + drift1) * 0.74 + c2 * 0.26;
+      float selfLit = clamp((cRaw - cLit) * 3.2 + 0.52, 0.12, 1.0);
+      float silver = pow(ld, 6.0) * (1.0 - smoothstep(0.52, 0.86, dens)) * 0.78;
+      vec3 nightDark = uCloudNight * 0.45;
+      vec3 nightLit = uCloudNight * (0.95 + 1.8 * pow(md, 10.0) * uMoon);
+      vec3 dayDark = mix(uMid * 0.74, vec3(0.40, 0.48, 0.58), 0.62);
+      vec3 dayLit = mix(vec3(0.84, 0.88, 0.92), vec3(0.95, 0.88, 0.76), horizonBand * 0.40);
+      vec3 cc = mix(mix(nightDark, nightLit, selfLit), mix(dayDark, dayLit, selfLit), uDay);
+      cc += mieCol * silver * (0.20 + 0.36 * uDay);
+      col = mix(col, cc, dens * 0.88);
     }
-    // lune : disque légèrement tacheté + halo (cachés par les nuages épais)
+
+    // Étoiles fines scintillantes la nuit (strictement masquées par les nuages et l'horizon)
+    float nightVis = (1.0 - smoothstep(0.05, 0.38, uDay)) * smoothstep(0.08, 0.30, up) * (1.0 - smoothstep(0.06, 0.38, dens));
+    if (nightVis > 0.01) {
+      vec2 sp = floor((d.xz / (up + 0.25)) * 220.0);
+      float sh = hash(sp);
+      if (sh > 0.9965) {
+        float tw = 0.65 + 0.35 * sin(uTime * (1.8 + fract(sh * 91.7) * 2.5) + sh * 120.0);
+        vec3 starCol = mix(vec3(0.75, 0.84, 1.0), vec3(1.0, 0.92, 0.78), fract(sh * 37.3));
+        col += starCol * tw * nightVis * 0.78;
+      }
+    }
+
+    // Disque solaire doux de jour
+    if (uDay > 0.05) {
+      float sd = max(dot(d, sunDir), 0.0);
+      float sDisc = smoothstep(0.9992, 0.9997, sd);
+      float sGlow = pow(sd, 140.0) * 0.55 + pow(sd, 20.0) * 0.14;
+      col += vec3(1.0, 0.91, 0.74) * (sGlow + sDisc * 1.9) * uDay * (1.0 - 0.85 * dens);
+    }
+
+    // Lune : disque légèrement tacheté + halo (cachés par les nuages épais)
     if (uMoon > 0.0) {
       float cr = cos(uMoonSize);
       float disc = smoothstep(cr, cr + 0.00035, md);
       float maria = vnoise(d.xy * 90.0 + d.z * 40.0) * 0.5 + vnoise(d.zy * 210.0) * 0.25;
-      vec3 moonCol = vec3(1.0, 0.96, 0.85) * (2.3 - 0.9 * maria);
-      float halo = pow(md, 700.0) * 0.55 + pow(md, 60.0) * 0.18 + pow(md, 9.0) * 0.05;
-      col += uMoon * (halo * vec3(0.55, 0.68, 1.0) * (1.0 - 0.6 * dens));
+      vec3 moonCol = vec3(0.96, 0.94, 0.86) * (2.1 - 0.85 * maria);
+      float halo = pow(md, 680.0) * 0.52 + pow(md, 60.0) * 0.16 + pow(md, 9.0) * 0.045;
+      col += uMoon * (halo * vec3(0.45, 0.62, 0.96) * (1.0 - 0.65 * dens));
       col = mix(col, moonCol, disc * uMoon * (1.0 - 0.92 * dens));
     }
+
+    // Lueur urbaine sodium rasante la nuit (halo chaud discret de Strasbourg dans la brume)
+    if (uDay < 0.75) {
+      col += vec3(0.22, 0.12, 0.05) * exp(-up * 12.0) * (1.0 - uDay) * 0.34;
+    }
+
     // the Vosges (the train intro, v0.88.0) : a faint haze on the horizon and two layers of ridge to the west (-x), as dark silhouettes
     if (uRidge > 0.0) {
       float az = atan(d.z, d.x), west = smoothstep(-0.25, 0.75, -d.x);
