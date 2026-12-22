@@ -77,6 +77,9 @@ function leafyTexture() {
 function foliageMaterial(atlas) {
   const T = CONFIG.graphics.trees;
   const m = new THREE.MeshStandardMaterial({ map: atlas, alphaTest: 0.46, side: THREE.DoubleSide, roughness: 0.92, metalness: 0 });
+  m.userData.tslFoliage = true;
+  m.userData.wind = { value: 0 };
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('renderer') === 'webgpu') return m;
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uWind = m.userData.wind = { value: 0 };
     sh.vertexShader = sh.vertexShader

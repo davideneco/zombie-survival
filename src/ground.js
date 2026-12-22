@@ -195,6 +195,10 @@ export function createGround(scene, { mesh, polys, bounds, onIsland, tramDist })
   api.apron = buildApron(scene, polys, api, onIsland);
   const mat = mesh.material;
   mat.userData.groundUniforms = {};
+  mat.userData.tslGround = { api, origin: new THREE.Vector2(bounds.x0, bounds.z0) };
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('renderer') === 'webgpu') {
+    return api;
+  }
   mat.onBeforeCompile = (sh) => {
     const U = {
       tSdf: { value: sdf.tex }, tNoise: { value: noise }, uOrigin: { value: new THREE.Vector2(bounds.x0, bounds.z0) }, uSize: { value: new THREE.Vector2(sdf.nx * G.cell, sdf.nz * G.cell) },

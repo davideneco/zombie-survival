@@ -2,6 +2,21 @@
 
 Chaque changement est poussé sur `main` (déploiement Render) avec un nouveau numéro de version et sa description ici.
 
+## v0.126.0 (2026-12-22)
+- **Migration vers Three.js `0.188.0` et Phase 1 du moteur WebGPU / TSL** (opt-in via `?renderer=webgpu`, avec fallback automatique `WebGL2 · TSL` ; le rendu WebGL2 actuel reste actif par défaut sans régression) :
+  - **Architecture lazy-loadée** (`src/webgpu/index.js`, `src/rendererMode.js`, `vite.config.js`) : les modules WebGPU/TSL sont chargés dynamiquement dans des chunks dédiés (`webgpu-engine` 14 Ko, `three-tsl` 25 Ko, `three-webgpu` 441 Ko) uniquement quand `?renderer=webgpu` est présent. Badge discret en bas à gauche affichant `WebGPU` ou `WebGL2 · TSL` et gestion propre de `onDeviceLost` (`&backend=webgl` disponible en secours explicite).
+  - **Portage complet des shaders custom en TSL (`NodeMaterial`)** :
+    - `src/webgpu/terrainNode.js` : relief `positionNode` remplaçant le patch global `THREE.Material.prototype.onBeforeCompile`.
+    - `src/webgpu/skyNode.js` : ciel atmosphérique Rayleigh/Mie, nuages volumétriques à 2 couches auto-ombrés, étoiles masquées par les nuages, lune/soleil, lueur sodium et crête des Vosges.
+    - `src/webgpu/groundNode.js` : pavés Poly Haven PBR, AO SDF murs/caniveaux, mousse, taches d'huile, ondes de pluie concentriques animées (`normalMap()`) et flaques miroir Fresnel prêtes pour SSR.
+    - `src/webgpu/facadeNode.js` : atlas `DataArrayTexture` (`texture().depth()`), traces d'humidité, vitrages Fresnel et fenêtres émissives HDR.
+    - `src/webgpu/miscNodes.js` : feuillage des arbres au vent, assombrissement ambiant des intérieurs et sang procédural des zombies.
+  - **Pluie GPU Compute** (`src/webgpu/weatherCompute.js`) : simulation GPU de 12 000 traînées de pluie en boucle autour de la caméra via `instancedArray` + `.compute()`.
+  - **Pipeline `THREE.RenderPipeline` natif** (`src/webgpu/postPipeline.js`) : **SSR** (reflets temps réel des bâtiments/fenêtres dans les flaques et l'Ill), **GTAO**, **Bloom HDR physique**, vignettage et micro-grain.
+  - **Compatibilité propre** : garde-fous non destructifs dans `terrain.js`, `facadeAtlas.js`, `ground.js`, `trees.js`, `interiors.js`, `zombieSkin.js`, `fx.js`, `gpuOnly.js` et `graphics.js` (environnement équirectangulaire natif en WebGPU) ; `tools/map-audit.mjs` sépare les 3 programmes de pré-calcul `PMREM*` de Three.js `0.188.0` des programmes de scène.
+- Vérifié : `npx vite build` réussi (10,49 s, chunks WebGPU/TSL isolés) ; rendu complet **`?map=strasbourg&renderer=webgpu&debug&backend=webgl` (`WebGL2 · TSL`)** vérifié en headless Chrome (`0` erreur, Place Kléber inspectée visuellement : pavés humides, flaques à ondulations concentriques, façades TSL, ciel volumétrique, arbres au vent, bloom HDR) ; démarrage **WebGPU natif** vérifié (`WebGPU`, `hasRain: true`, `hasPost: true`, `hasSSR: true`, `hasGTAO: true`, `0` erreur JS/TSL/SSR/ShaderMaterial) ; audit WebGL2 par défaut sur Strasbourg (`0` erreur, **254 appels**, **828 215 tris**, **61 shaders de scène + 3 PMREM**, **383,7 Mo de RAM**, **0,7 ms** médiane).
+- Non vérifié : rendu final **WebGPU natif** sur GPU matériel réel (le pilote logiciel Dawn/SwiftShader de cette VM Linux perd le device Vulkan `Instance dropped in popErrorScope` au premier rendu lourd), fluidité FPS réelle SSR + GTAO + pluie GPU Compute en 1080p/1440p, `map-audit.mjs` non relancé après la mise à jour du compteur `scenePrograms`, et session longue interactive.
+
 ## v0.125.0 (2026-12-22)
 - Refonte photoréaliste progressive dans Three.js (WebGL2) sans aucun shader programme ni appel de dessin supplémentaire en `Normale` :
   - **Sol et flaques animées** (`src/ground.js`, `src/realworld.js`) : conservation de la vraie `roughnessMap` scannée des pavés Poly Haven, usure des têtes de pavés, assombrissement chromatique humide, occlusion ambiante de contact renforcée (murs, caniveaux, mousse), légers reflets irisés d'huile et **ondes de pluie concentriques animées** orientées en espace caméra (`mat3(viewMatrix)`).

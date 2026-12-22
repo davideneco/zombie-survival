@@ -98,6 +98,7 @@ export function flashMaterial(opts = {}) {
 // cellule de l'atlas et transparence par instance (attribut aP = [cellule, alpha])
 function billboard(mat, atlas) {
   mat.map = atlas;
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('renderer') === 'webgpu') return mat;
   mat.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 aP; varying float vA;')
@@ -158,13 +159,15 @@ class Fx {
     this.decalP = new THREE.InstancedBufferAttribute(new Float32Array(DECALS * 2), 2); this.decalP.setUsage(THREE.DynamicDrawUsage); // [cellule 0..3, opacité]
     dgeo.setAttribute('aP', this.decalP);
     const dmat = new THREE.MeshBasicMaterial({ map: splatAtlas(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-    dmat.onBeforeCompile = (sh) => {
-      sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute vec2 aP; varying float vA;')
-        .replace('#include <uv_vertex>', '#include <uv_vertex>\nvA = aP.y;\n#ifdef USE_MAP\nvMapUv = vec2((uv.x + mod(aP.x, 2.0)) * 0.5, 1.0 - 0.5 * (floor(aP.x / 2.0) + 1.0 - uv.y));\n#endif');
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vA;').replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.a *= vA;');
-    };
-    dmat.customProgramCacheKey = () => 'fx-decal-v1';
+    if (!(typeof location !== 'undefined' && new URLSearchParams(location.search).get('renderer') === 'webgpu')) {
+      dmat.onBeforeCompile = (sh) => {
+        sh.vertexShader = sh.vertexShader
+          .replace('#include <common>', '#include <common>\nattribute vec2 aP; varying float vA;')
+          .replace('#include <uv_vertex>', '#include <uv_vertex>\nvA = aP.y;\n#ifdef USE_MAP\nvMapUv = vec2((uv.x + mod(aP.x, 2.0)) * 0.5, 1.0 - 0.5 * (floor(aP.x / 2.0) + 1.0 - uv.y));\n#endif');
+        sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vA;').replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.a *= vA;');
+      };
+      dmat.customProgramCacheKey = () => 'fx-decal-v1';
+    }
     this.decalMesh = new THREE.InstancedMesh(dgeo, dmat, DECALS);
     this.decalMesh.frustumCulled = false; this.decalMesh.renderOrder = 2;
     this.decalMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);

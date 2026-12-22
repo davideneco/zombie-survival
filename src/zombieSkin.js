@@ -201,6 +201,8 @@ export function zombieMaterial(atlas, cell, blood0 = 0) {
   m.userData.uCell = { value: cellVec(cell) };
   m.userData.uBlood = { value: blood0 };
   m.userData.uBSeed = { value: new THREE.Vector2(Math.random(), Math.random()) };
+  m.userData.tslZombie = { bloodTex: S.blood };
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('renderer') === 'webgpu') return m;
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uCell = m.userData.uCell; sh.uniforms.uBlood = m.userData.uBlood; sh.uniforms.uBSeed = m.userData.uBSeed; sh.uniforms.tBlood = { value: S.blood };
     sh.vertexShader = sh.vertexShader

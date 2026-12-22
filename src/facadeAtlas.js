@@ -119,6 +119,10 @@ export function createFacadeAtlas({ renderer, detailTex, depthBias }) {
         map: ph, emissiveMap: ph, emissive: 0xffaa44, emissiveIntensity: 1.5,
         roughness: 0.85, metalness: 0.0, vertexColors: true, side: THREE.DoubleSide,
       });
+      mat.userData.tslFacade = { tMap, tPbr, tEmis, detailTex, flood, floodCol };
+      if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('renderer') === 'webgpu') {
+        return { mat, slot };
+      }
       mat.onBeforeCompile = (sh) => {
         Object.assign(sh.uniforms, { tDetail: { value: detailTex }, uFacMap: { value: tMap }, uFacPbr: { value: tPbr }, uFacEmis: { value: tEmis }, uFlood: { value: flood }, uFloodCol: { value: floodCol }, uDepthBias });
         sh.vertexShader = 'attribute vec2 aFac;\nuniform float uDepthBias;\nflat varying float vLayer;\n' + sh.vertexShader
@@ -176,6 +180,7 @@ export function createFacadeAtlas({ renderer, detailTex, depthBias }) {
     },
     // Depth step only (roofs): same vertex bias, no layer
     patchDepth(mat) {
+      if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('renderer') === 'webgpu') return mat;
       mat.onBeforeCompile = (sh) => {
         sh.uniforms.uDepthBias = uDepthBias;
         sh.vertexShader = 'attribute vec2 aFac;\nuniform float uDepthBias;\n' + sh.vertexShader.replace('#include <fog_vertex>', '#include <fog_vertex>\n  gl_Position.z -= aFac.y * uDepthBias * gl_Position.w;');

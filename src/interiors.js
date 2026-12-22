@@ -315,6 +315,8 @@ export function createInteriors() {
       const wallMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0.02 });
       // Lumière d'ambiance réduite à l'intérieur le jour (le ciel n'entre que par la porte) : uAmb multiplie l'éclairage indirect des matériaux des pièces
       const dimAmbient = (m) => {
+        m.userData.tslInterior = api.amb;
+        if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('renderer') === 'webgpu') return m;
         m.onBeforeCompile = (sh) => {
           sh.uniforms.uAmb = api.amb;
           sh.fragmentShader = 'uniform float uAmb;\n' + sh.fragmentShader.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n  reflectedLight.indirectDiffuse *= uAmb;\n  reflectedLight.indirectSpecular *= uAmb;');

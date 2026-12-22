@@ -58,15 +58,19 @@ document.getElementById('version').textContent = __GAME_VERSION__;
 // version verrait d'autres portes et d'autres prix.
 const GAME_V = String(__GAME_VERSION__).split(' ')[0];
 
-// ---------------------------------------------------------------- Rendu PBR réaliste & sombre (COD Zombies)
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+// ---------------------------------------------------------------- Rendu PBR réaliste & sombre (WebGL2 par défaut, WebGPU/TSL via ?renderer=webgpu)
+const IS_WEBGPU = new URLSearchParams(location.search).get('renderer') === 'webgpu';
+const webgpuMod = IS_WEBGPU ? await import('./webgpu/index.js') : null;
+const renderer = webgpuMod
+  ? await webgpuMod.createRenderer({ antialias: true, powerPreference: 'high-performance' })
+  : new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05; // exposition cinématographique sombre
 document.body.prepend(renderer.domElement);
 // The static city geometry is GPU-only (gpuOnly.js drops the CPU copies after upload): a lost WebGL context cannot be re-uploaded, so reload.
-renderer.domElement.addEventListener('webglcontextrestored', () => location.reload());
+if (!IS_WEBGPU) renderer.domElement.addEventListener('webglcontextrestored', () => location.reload());
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x04060c); // nuit d'encre Call of Duty Zombies
@@ -2054,6 +2058,7 @@ installPerkFx(game, { scene, fx, hud, sfx }); // neuf atouts supplémentaires (p
 installSummit(game, { world, scene, hud, sfx, fx, hemi, moon, moonOffset: MOON_OFFSET, camera }); // Acte V : faisceau, Fanal, ciel de l'Aube, vue orbitale
 installFinale(game, { world, scene, hud, sfx, fx });
 gfx.attach(game, { world }); // ciel, torche, reflets d'ambiance, ombres de contact (graphics.js)
+if (webgpuMod) gfx.webgpu = webgpuMod.initWebGPUScene({ renderer, scene, camera, world });
 installVehicles(game, { world, scene, hud, sfx });
 installTram(game, { world, scene, hud, sfx });
 installTramWalk(game, { world, hud, sfx }); // intérieur praticable de la rame (v0.40.0)

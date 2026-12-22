@@ -15,7 +15,7 @@ export function gpuOnly(mesh) {
   if (g.userData.gpuOnly) { mesh.userData.gpuOnly = true; return mesh; }
   if (!g.boundingSphere) g.computeBoundingSphere();
   if (!g.boundingBox) g.computeBoundingBox();
-  if (typeof location !== 'undefined' && /[?&]keepgeom/.test(location.search)) return mesh; // debug (tools/stuck-scan.mjs reads the vertex arrays)
+  if (typeof location !== 'undefined' && (/[?&]keepgeom/.test(location.search) || new URLSearchParams(location.search).get('renderer') === 'webgpu')) return mesh; // debug or WebGPU async upload
   for (const k in g.attributes) { const a = g.attributes[k]; if (!a.isInterleavedBufferAttribute && !a.isInstancedBufferAttribute) a.onUpload(dropArray); }
   if (g.index) g.index.onUpload(dropArray);
   g.userData.gpuOnly = true; mesh.userData.gpuOnly = true;
@@ -27,6 +27,7 @@ export function gpuOnly(mesh) {
 // `meshes` (optional): only these meshes, shadow proxies included (a streamed tile warms its own meshes once its build is done: the hidden ones
 // would otherwise keep their CPU arrays until the camera comes near, and a proxy until the shadow camera sees it).
 export function warmUpload(scene, renderer, render, meshes = null) {
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('renderer') === 'webgpu') return 0;
   const todo = [], want = (o) => o.isMesh && !o.isInstancedMesh && o.userData.gpuOnly && o.geometry.attributes.position.array;
   if (meshes) { for (const o of meshes) if (want(o)) todo.push([o, o.visible, o.frustumCulled]); }
   else scene.traverse((o) => { if (want(o) && !o.userData.shadowProxy) todo.push([o, o.visible, o.frustumCulled]); });

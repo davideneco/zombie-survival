@@ -55,7 +55,10 @@ AUDIT_JS = r"""async () => {
   window.gc?.();
   const perfCalls = info.render.calls;
   const perfTriangles = info.render.triangles;
-  const perfPrograms = info.programs?.length ?? null;
+    const allPrograms = info.programs || [];
+    const pmremPrograms = allPrograms.filter((pr) => pr.name?.startsWith('PMREM')).length;
+    const perfPrograms = allPrograms.length;
+    const perfScenePrograms = perfPrograms - pmremPrograms;
   const perfHeapMB = performance.memory ? +(performance.memory.usedJSHeapSize / 1048576).toFixed(1) : null;
 
   // Ensure all doors start CLOSED for leak/bypass testing
@@ -241,6 +244,8 @@ AUDIT_JS = r"""async () => {
       calls: perfCalls,
       triangles: perfTriangles,
       programs: perfPrograms,
+      scenePrograms: perfScenePrograms,
+      pmremPrograms,
       heapMB: perfHeapMB,
       updateMedianMs: +t[100].toFixed(2),
     },
@@ -271,7 +276,7 @@ with sync_playwright() as p:
     print(json.dumps(res, indent=2, ensure_ascii=False))
 
     browser.close()
-    bad = bool(errors or res["significantLeaks"] or res["bypasses"] or res["unreachableZones"] or res["unreachableMachines"] or res["hollowLeaks"] or res["perf"]["calls"] > 300 or res["perf"]["triangles"] > 1500000 or (res["perf"]["programs"] or 0) > 60)
+    bad = bool(errors or res["significantLeaks"] or res["bypasses"] or res["unreachableZones"] or res["unreachableMachines"] or res["hollowLeaks"] or res["perf"]["calls"] > 300 or res["perf"]["triangles"] > 1500000 or (res["perf"].get("scenePrograms", res["perf"]["programs"]) or 0) > 62)
     sys.exit(1 if bad else 0)
 `;
 

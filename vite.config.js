@@ -25,7 +25,10 @@ export default {
     rollupOptions: {
       output: {
         manualChunks(id) {
+          if (id.includes('/src/webgpu/')) return 'webgpu-engine';
+          if (id.includes('node_modules/three/examples/jsm/tsl/')) return 'three-tsl';
           if (id.includes('node_modules/three/examples/')) return 'three-addons';
+          if (id.includes('three.webgpu') || id.includes('three.tsl')) return 'three-webgpu';
           if (id.includes('node_modules/three/')) return 'three-core';
           if (id.includes('node_modules/')) return 'vendor';
           if (id.includes('/src/vehicle')) return 'vehicles';

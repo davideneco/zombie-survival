@@ -129,14 +129,20 @@ function applyTerrain(shader, k) {
   }
 }
 // Default for every material without its own onBeforeCompile: terrain code with K from PATCHED (see above)
-THREE.Material.prototype.onBeforeCompile = function (shader) {
-  if (isSurface(this)) applyTerrain(shader, PATCHED.has(this) ? 1 : 0);
-};
+if (typeof location === 'undefined' || new URLSearchParams(location.search).get('renderer') !== 'webgpu') {
+  THREE.Material.prototype.onBeforeCompile = function (shader) {
+    if (isSurface(this)) applyTerrain(shader, PATCHED.has(this) ? 1 : 0);
+  };
+}
+export function getTerrainTSLData() {
+  return data ? { tex: data.tex, vec: U.uTerrain.value } : null;
+}
 
 // Décale les sommets d'un matériau du décor (MeshStandard / Physical / Basic…) de T(x, z), sans toucher à ses autres modifications du shader
 export function patchMaterial(mat) {
   if (!data || !mat || mat.userData.terrainPatched || PATCHED.has(mat) || !isSurface(mat)) return;
   mat.userData.terrainPatched = true; PATCHED.add(mat);
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('renderer') === 'webgpu') return;
   if (Object.prototype.hasOwnProperty.call(mat, 'onBeforeCompile')) { // custom shader: wrap it (its own cache key, plus the terrain suffix)
     const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey ? mat.customProgramCacheKey.bind(mat) : null;
     mat.onBeforeCompile = function (shader, renderer) {

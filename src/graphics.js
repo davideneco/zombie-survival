@@ -320,7 +320,8 @@ export function createGraphics({ renderer, scene, camera, hemi, moon, settings }
   };
 
   // ------------------------------------------------------------ reflets d'ambiance (PMREM d'un ciel enrichi)
-  const pmrem = new THREE.PMREMGenerator(renderer);
+  const isWebGPU = !!renderer.isWebGPURenderer || !!renderer.userData?.backendName;
+  const pmrem = isWebGPU ? null : new THREE.PMREMGenerator(renderer);
   const envCanvas = document.createElement('canvas'); envCanvas.width = 512; envCanvas.height = 256;
   const buildEnv = (k = 0) => {
     const E = G().env, x = envCanvas.getContext('2d'), W = 512, H = 256;
@@ -362,10 +363,17 @@ export function createGraphics({ renderer, scene, camera, hemi, moon, settings }
       blob(mu, mv, 18, 'rgba(225,238,255,A)', E.moonStrength * moonK);
     }
     const tex = new THREE.CanvasTexture(envCanvas); tex.colorSpace = THREE.SRGBColorSpace;
-    api.envTarget = pmrem.fromEquirectangular(tex, api.envTarget); // même cible réécrite : env.texture reste valide
-    tex.dispose();
+    if (pmrem) {
+      api.envTarget = pmrem.fromEquirectangular(tex, api.envTarget); // même cible réécrite : env.texture reste valide
+      tex.dispose();
+      env.texture = api.envTarget.texture;
+    } else {
+      tex.mapping = THREE.EquirectangularReflectionMapping;
+      if (api.envTarget?.dispose) api.envTarget.dispose();
+      api.envTarget = tex;
+      env.texture = tex;
+    }
     api.envK = k;
-    env.texture = api.envTarget.texture;
     scene.environment = env.texture;
   };
   api.rebuildEnv = (k = api.skyK) => { if (G().env.enabled) buildEnv(k); };
@@ -446,6 +454,7 @@ export function createGraphics({ renderer, scene, camera, hemi, moon, settings }
     api.post.rt.dispose(); api.post.mat.dispose(); api.post.lut.dispose(); api.post.quad.dispose(); api.post = null;
   };
   const wantPost = () => { // la passe finale ne sert qu'à l'étalonnage (Effets cinéma) ; pas sur les très grands écrans (mémoire de la cible MSAA)
+    if (isWebGPU) return false;
     if (!(api.level && api.level.post && G().post.enabled && settings.cinema !== false)) return false;
     const d = renderer.getDrawingBufferSize(new THREE.Vector2());
     return d.x * d.y <= G().post.maxPixels;
@@ -555,6 +564,7 @@ export function createGraphics({ renderer, scene, camera, hemi, moon, settings }
     // ciel
     api.sky?.update?.(dt);
     api.world?.trees?.update(performance.now() / 1000, camera.position);
+    api.webgpu?.update(dt, api.skyK);
     // ombres de contact des mobiles : zombies, coéquipiers, véhicules (à moins de maxDist de la caméra)
     if (contact.enabled && contact.dyn) {
       const C = G().contact, cx = camera.position.x, cz = camera.position.z, R2 = C.maxDist * C.maxDist;
@@ -581,6 +591,7 @@ export function createGraphics({ renderer, scene, camera, hemi, moon, settings }
 
   // précompilation des shaders (main.js) : dans la cible de la passe finale quand elle est active (sinon chaque matériau serait compilé deux fois)
   api.compile = () => {
+    if (isWebGPU) return;
     if (api.post) { renderer.setRenderTarget(api.post.rt); renderer.compile(scene, camera); renderer.setRenderTarget(null); }
     else renderer.compile(scene, camera);
   };
@@ -589,9 +600,10 @@ export function createGraphics({ renderer, scene, camera, hemi, moon, settings }
   // Pre-allocated scratch vectors for screen-space volumetric god rays (zero GC per frame)
   const _lDir = new THREE.Vector3(), _cFwd = new THREE.Vector3(), _lProj = new THREE.Vector3();
   const _rayNight = new THREE.Color(0x8bb0ee), _rayDay = new THREE.Color(0xffdfa8);
-  renderer.info.autoReset = false; // les statistiques (appels, triangles) couvrent la scène ET la passe finale
+  if (renderer.info) renderer.info.autoReset = false; // les statistiques (appels, triangles) couvrent la scène ET la passe finale
   api.render = () => {
-    renderer.info.reset();
+    if (renderer.info?.reset) renderer.info.reset();
+    if (api.webgpu) { api.webgpu.render(); return; }
     if (!api.post) { renderer.render(scene, camera); return; }
     const P = api.post;
     renderer.setRenderTarget(P.rt);
