@@ -2,6 +2,15 @@
 
 Chaque changement est poussé sur `main` (déploiement Render) avec un nouveau numéro de version et sa description ici.
 
+## v0.127.0 (2026-12-24)
+- **Immeuble pilote aménagé (Marché-Neuf, à 20 m du départ)** : refonte complète de l'intérieur sur 3 niveaux (rez-de-chaussée, 1er et 2e étages) avant déploiement sur le reste de la ville.
+- **Rez-de-chaussée — Café alsacien abandonné** : poutres apparentes ancrées sur pilastres en chêne, comptoir en noyer (caisse enregistreuse en laiton, machine à espresso, bouteilles, 3 tabourets de bar), étagère murale garnie, tableau menu, 3 tables bistrot avec chaises, tapis, appliques murales, caisse de soins et sacs de sable près de l'escalier payant.
+- **Cage d'escalier retravaillée** : rampes inclinées continues en laiton, barreaux et lisses en fer, limons en chêne foncé, appliques de palier et linteau rouge signalant la porte de l'étage.
+- **1er étage — Appartements** : couloir à tapis rouge, portes entrouvertes avec chambranles et poignées laiton, radiateurs et tableaux encadrés. Pièces dédiées : salon (canapé, table basse, bibliothèque, lampadaire), chambre (lit double, chevet, armoire), bureau, cuisine/salle à manger (frigo, étagère à conserves, table) et bibliothèque au fond.
+- **2e étage — Dernier carré fortifié** : infirmerie de triage, couchages survivants, couloir à tapis olive et salle de commandement arrière (table tactique avec carte, punaises rouges, radio de campagne, lanterne, chaises, sacs de sable, caisse médicale et étagère de rations).
+- **Corrections structurelles** : les meubles intérieurs utilisent un type de collision dédié (`furn`) afin que le système anti-encombrement ne scelle plus la porte d'entrée de l'immeuble ; les ornements de façade mitoyenne (balcons et linteaux qui traversaient les murs) sont désormais retirés à l'intérieur des immeubles fortifiés (`relief.cullInside`).
+- Vérifié : build Vite (`10,74 s`), 10 captures intérieures headless (café, escalier, couloirs, salon, chambre, cuisine, dernier carré), `kb 0` actif (`demoted: false`), `spawnCalls: 252`, `triangles: 750 442`, `scenePrograms: 61` (`+3 PMREM`), `heapMB: 389,3`, `updateMedianMs: 0,5 ms`, `0` fuite/contournement/zone ou machine inaccessible/erreur console. / Non vérifié : `calls` rapporté à `371` par `map-audit.mjs` sur sa frame de shadow-refresh forcée (vs `252` en steady-state), FPS GPU réel, partie complète en co-op (`/mp`) et rendu sur Render.
+
 ## v0.126.1 (2026-12-22)
 - **Refonte solide des hitboxes d'objets et corrections de bugs de gameplay** :
   - **Boîtes de collision solides orientées (`OBB`) dans `src/collision.js`** : `addBox` stocke désormais de vraies boîtes solides (`this.boxes`) en plus des segments de navigation/enjambement (`inBox`). Avant, entrer légèrement dans un coin d'objet (statue, caisse, voiture, chalet) pouvait pousser le joueur ou le zombie **vers l'intérieur** et le coincer ; désormais il est toujours repoussé **vers l'extérieur** (même à l'exact centre, `d2 <= 1e-8`). Les tirs descendants (`rayHit`) touchent aussi réellement le **dessus** des objets circulaires (barils, fontaines, kiosques) et des boîtes (caisses, voitures, comptoirs).
