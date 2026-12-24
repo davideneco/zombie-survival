@@ -882,7 +882,7 @@ export function createArchitecture({ renderer, plasterImg, plaster2Img, roofP, r
     flushTile(ix, iz) { const g = this.flushTileSteps(ix, iz); let r; while (!(r = g.next()).done); return r.value; },
 
     // Construit les maillages (un par tuile : murs en tableau de textures, toits) et les ajoute à la scène
-    finish(scene, area = 'island') {
+    finish(scene, area = 'island', cullPolys = null) {
       const T = CONFIG.graphics.cityTile; // tile size (m): with the texture array a tile is one wall mesh + one roof mesh
       // layers really used -> array slices
       const used = new Set();
@@ -940,6 +940,7 @@ export function createArchitecture({ renderer, plasterImg, plaster2Img, roofP, r
       for (const t of split(wallB, true)) toMesh(t, wallMat, 'arch:walls');
       for (const t of split(roofB, false)) toMesh(t, roofMat, 'arch:roof');
       for (const pb of proxyTiles.values()) addShadowProxy(scene, pb.pos, pb.idx, area);
+      if (cullPolys) relief.cullInside(cullPolys);
       relief.finish(scene);
       for (const b of [roofB, wallB]) { b.pos = []; b.nor = []; b.uv = []; b.col = []; b.fac = []; b.idx = []; } // the builders are no longer needed: free the build-time arrays (tens of MB)
     },

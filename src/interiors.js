@@ -285,7 +285,7 @@ export function createInteriors() {
             quad(F, [po0[0], FY + 0.005, po0[1]], [po1[0], FY + 0.005, po1[1]], [pi1[0], FY + 0.005, pi1[1]], [pi0[0], FY + 0.005, pi0[1]], [0, 1, 0], [0.32, 0.3, 0.28], [0, 0, 1, 0, 1, 0.2, 0, 0.2]);
           }
           // étagères garnies le long des murs pleins (pas celui de la porte), une sur deux selon le hachage
-          if (r.door && i !== r.door.i && cuts.length === 0 && len >= 2.6 && hash(a[0], a[1], 7) < A.shelfChance) {
+          if (r.door && !r.noAutoShelves && i !== r.door.i && cuts.length === 0 && len >= 2.6 && hash(a[0], a[1], 7) < A.shelfChance) {
             const sl = Math.min(len - 1.2, 3.2), mid = at(0.5), d = 0.42, sh = 1.9;
             const sc = [0.3, 0.22, 0.16];
             const ox = mid[0] + nx * (d / 2 + 0.02), oz = mid[1] + nz * (d / 2 + 0.02);

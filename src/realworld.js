@@ -585,7 +585,7 @@ export async function buildRealWorld(scene, renderer) {
     }
     arch.part(pts, tags, opts);
   }
-  arch.finish(scene);
+  arch.finish(scene, 'island', keyBuildings.picks().map((p) => p.inner));
   if (typeof window !== 'undefined' && /[?&]debug/.test(location.search)) window.__rndAfterBuildings = rnd.save(); // determinism check: the facade work must not move the stream
 
   // ---------------------------------------------------------------- Intérieur des passages sous immeubles

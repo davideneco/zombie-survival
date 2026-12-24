@@ -172,6 +172,57 @@ export function createRelief() {
       prism(t, x, z, w * 0.5, y1 + 0.16, y1 + 0.5, 5, rot, _c.setRGB(0.1, 0.1, 0.1), true);
     },
 
+    // Remove facade ornaments (party-wall balconies, window trims, pilasters) protruding inside fortified building interiors
+    cullInside(polys) {
+      if (!polys?.length) return;
+      const boxes = polys.map((pts) => {
+        let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+        for (const [x, z] of pts) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+        return { pts, x0, x1, z0, z1 };
+      });
+      const inAny = (x, z) => {
+        for (const b of boxes) {
+          if (x < b.x0 || x > b.x1 || z < b.z0 || z > b.z1) continue;
+          let inside = false;
+          const p = b.pts;
+          for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+            const xi = p[i][0], zi = p[i][1], xj = p[j][0], zj = p[j][1];
+            if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+          }
+          if (inside) return true;
+        }
+        return false;
+      };
+      const filterInst = (arr, pushDist) => {
+        if (!arr.length) return arr;
+        const out = [];
+        for (let i = 0; i < arr.length; i += 9) {
+          const x = arr[i], z = arr[i + 2], yaw = arr[i + 3];
+          const px = x + Math.sin(yaw) * pushDist, pz = z + Math.cos(yaw) * pushDist;
+          if (inAny(x, z) || inAny(px, pz)) continue;
+          for (let k = 0; k < 9; k++) out.push(arr[i + k]);
+        }
+        return out;
+      };
+      for (const t of fine.values()) t.win = filterInst(t.win, 0.2);
+      for (const t of coarse.values()) {
+        t.bal = filterInst(t.bal, 0.35);
+        t.cor = filterInst(t.cor, 0.2);
+        t.pl = filterInst(t.pl, 0.15);
+        t.qu = filterInst(t.qu, 0.15);
+        if (t.idx.length) {
+          const outIdx = [];
+          const P = t.pos;
+          for (let i = 0; i < t.idx.length; i += 3) {
+            const a = t.idx[i] * 3, b = t.idx[i + 1] * 3, c = t.idx[i + 2] * 3;
+            const cx = (P[a] + P[b] + P[c]) / 3, cz = (P[a + 2] + P[b + 2] + P[c + 2]) / 3;
+            if (!inAny(cx, cz)) outIdx.push(t.idx[i], t.idx[i + 1], t.idx[i + 2]);
+          }
+          t.idx = outIdx;
+        }
+      }
+    },
+
     // Construit les maillages et les ajoute à la scène ; ils portent userData.lod (le préchauffage des shaders ne les affiche pas tous)
     finish(scene) {
       const trim = trimGeometry(), balc = balconyGeometry(), corn = corniceGeometry(), plin = plinthGeometry(), quo = quoinGeometry();
@@ -261,6 +312,6 @@ export function createRelief() {
 
 // Relief sink for streamed tiles (tiles.js): every call is ignored (painted windows only, like the station's background buildings), nothing is kept
 const noop = () => {};
-export const nullRelief = { count: () => 0, mark: () => null, rollback: noop, window: noop, cornice: noop, quoin: noop, plinth: noop, box: noop, ribbon: noop, pipe: noop, chimney: noop, finish: noop, setRange: noop, update: noop, tiles: [] };
+export const nullRelief = { count: () => 0, mark: () => null, rollback: noop, window: noop, cornice: noop, quoin: noop, plinth: noop, box: noop, ribbon: noop, pipe: noop, chimney: noop, cullInside: noop, finish: noop, setRange: noop, update: noop, tiles: [] };
 
 export { hash2 };

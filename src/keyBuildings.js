@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
 import { mk, box, pointIn } from './interiors.js';
+import { decoratePilotBuilding } from './interiorDecor.js';
 
 // =====================================================================
 //  Key buildings ("Immeuble fortifié", v0.88.0). In every zone one or two buildings get more than their ground-floor room: 1-2 upper floors reached by a
@@ -239,6 +240,7 @@ export function createKeyBuildings(env) {
         p.hole = hole;
         room.ceilHoles = [hole];
         room.kb = true;
+        if (kept.length === 0) room.noAutoShelves = true;
         kept.push(p);
       }
       picks = kept;
@@ -270,8 +272,9 @@ export function createKeyBuildings(env) {
     },
     // Called every frame by the world: shows the upper floors and lights their lamps while the camera is inside (+ visiblePad) the footprint
     update(px, pz) {
-      const pad = K().visiblePad;
+      const basePad = K().visiblePad;
       for (const kb of list) {
+        const pad = kb.id === 0 ? 12 : basePad;
         let inside = false;
         if (!kb.demoted && px > kb.minX - pad && px < kb.maxX + pad && pz > kb.minZ - pad && pz < kb.maxZ + pad) inside = pointIn(px, pz, kb.pts) || edgeDist(kb.pts, px, pz) < pad;
         if (inside === kb.shown) continue;
@@ -633,6 +636,11 @@ export function createKeyBuildings(env) {
       box(LP, x, yc - 0.78, z, 1, 0, 0.36, 0.2, 0.36, [1, 0.88, 0.69]);
       const src = { x, y: yc - 0.85, z, color: C.ceilingLamp.color, intensity: C.ceilingLamp.intensity, dist: C.ceilingLamp.dist, off: true, kb: id };
       lightSources.push(src); kb.lamps.push(src);
+    }
+
+    // Pilot architectural & furniture pass (building #0, Marché-Neuf) — shares existing buckets (0 extra shader programs)
+    if (id === 0) {
+      decoratePilotBuilding({ kb, lay, C, ST, RM, ys, nUp, M, LP, collision, lightSources, door: p.door, windows: p.windows || [], rayPoly });
     }
 
     // ---- meshes ----
