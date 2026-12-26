@@ -196,6 +196,44 @@ export function installModMenu(game, { world, hud, sfx }) {
     mod.render();
   };
 
+  mod.toggleNoclip = function toggleNoclip() {
+    const p = game.player;
+    if (!p) return;
+    p.noclip = !p.noclip;
+    if (p.noclip) {
+      if (p.vehicle) game.leaveVehicle?.(true);
+      p.onTram = null;
+      p.vault = null;
+      p.vaultReady = false;
+      p.gustQ = null;
+      p.pullQ = null;
+      p.crouching = false;
+      p.crouchToggle = false;
+      p.vel.set(0, 0, 0);
+      p.vy = 0;
+      p.airT = 0;
+      p.jumpSprint = false;
+      p.wasGrounded = false;
+      hud.announce('NOCLIP ACTIVÉ', 'Espace monter · Ctrl/C descendre · Maj accélérer · F8 quitter', 2800);
+    } else {
+      p.vel.set(0, 0, 0);
+      p.vy = 0;
+      p.airT = 0;
+      p.jumpSprint = false;
+      p.peakY = p.pos.y;
+      // Lift safely back onto ground if turned off underground
+      const fl = { y: 0, region: 0 };
+      if (game.world?.floorAt) game.world.floorAt(p.pos.x, p.pos.z, p.pos.y + 1.5, fl);
+      const baseY = game.world?.terrainY ? game.world.terrainY(p.pos.x, p.pos.z) : 0;
+      if (p.pos.y < Math.min(baseY, fl.y) - 0.5) {
+        p.pos.y = Math.max(baseY, fl.y);
+      }
+      hud.announce('NOCLIP DÉSACTIVÉ', 'Collisions et gravité restaurées', 2000);
+    }
+    say(`Noclip : ${p.noclip ? 'ACTIVÉ' : 'DÉSACTIVÉ'}`);
+    if (mod.open) mod.render();
+  };
+
   mod.healAndRevive = function healAndRevive() {
     const p = game.player;
     if (p.downed || p.dead) p.revive();
@@ -569,10 +607,11 @@ export function installModMenu(game, { world, hud, sfx }) {
       <div class="mod-header">
         <div class="mod-title-area">
           <div class="mod-title">⚡ MENU MODS & TRICHE</div>
-          <div class="mod-sub">Zombie Survival Strasbourg · F9 / Échap pour fermer</div>
+          <div class="mod-sub">Zombie Survival Strasbourg · F9 Menu · F8 Noclip · Échap fermer</div>
         </div>
         <div class="mod-stats-pills">
           <span class="mod-pill ${p.godMode ? 'mod-pill-active' : ''}">GODMODE: ${p.godMode ? 'ON' : 'OFF'}</span>
+          <span class="mod-pill ${p.noclip ? 'mod-pill-active' : ''}">NOCLIP: ${p.noclip ? 'ON' : 'OFF'}</span>
           <span class="mod-pill ${p.infiniteAmmo ? 'mod-pill-active' : ''}">MUN. INF.: ${p.infiniteAmmo ? 'ON' : 'OFF'}</span>
           <span class="mod-pill">MANCHE: ${game.round}</span>
           <span class="mod-pill mod-pill-gold">PTS: ${game.points.toLocaleString()}</span>
@@ -610,6 +649,10 @@ export function installModMenu(game, { world, hud, sfx }) {
             <button class="mod-btn ${p.superSpeed ? 'mod-btn-active' : 'mod-btn-primary'}" id="modSuperSpeed">
               <b>${p.superSpeed ? '✅ SUPER VITESSE : ACTIVÉE' : '⚡ SUPER VITESSE (x2.2)'}</b>
               <small>${p.superSpeed ? 'Vitesse de déplacement doublée' : 'Déplacement et sprint ultra-rapides'}</small>
+            </button>
+            <button class="mod-btn ${p.noclip ? 'mod-btn-active' : 'mod-btn-primary'}" id="modNoclip">
+              <b>${p.noclip ? '✅ NOCLIP : ACTIVÉ (F8)' : '👻 NOCLIP / VOL LIBRE (F8)'}</b>
+              <small>Traverse murs et sols · Espace monter · Ctrl/C descendre · Maj accélérer</small>
             </button>
             <button class="mod-btn mod-btn-success" id="modHeal">
               <b>❤️ SOIN 100% & RÉANIMATION</b>
@@ -1086,6 +1129,7 @@ export function installModMenu(game, { world, hud, sfx }) {
     document.getElementById('modGodMode')?.addEventListener('click', () => mod.toggleGodMode());
     document.getElementById('modInfAmmo')?.addEventListener('click', () => mod.toggleInfiniteAmmo());
     document.getElementById('modSuperSpeed')?.addEventListener('click', () => mod.toggleSuperSpeed());
+    document.getElementById('modNoclip')?.addEventListener('click', () => mod.toggleNoclip());
     document.getElementById('modHeal')?.addEventListener('click', () => mod.healAndRevive());
     document.getElementById('modNvgBtn')?.addEventListener('click', () => {
       const p = game.player;
@@ -1280,9 +1324,21 @@ export function installModMenu(game, { world, hud, sfx }) {
     });
   }
 
-  // ------------------------------------------------------------------ Clavier F9 / Échap
+  // ------------------------------------------------------------------ Clavier F9 / F8 / Échap
   window.addEventListener('keydown', (e) => {
-    if (game.chat?.open) return;
+    if (game.chat?.open || e.target?.tagName === 'INPUT' || e.target?.tagName === 'TEXTAREA') return;
+    if (e.code === 'F8') {
+      e.preventDefault();
+      if (!e.repeat) {
+        if (!isHostOrSolo()) {
+          hud?.popup?.("Noclip réservé à l'hôte", 'warning');
+          return;
+        }
+        if (!game.playing) return;
+        mod.toggleNoclip();
+      }
+      return;
+    }
     if (e.code === 'F9') {
       e.preventDefault();
       if (!e.repeat) {

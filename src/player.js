@@ -29,6 +29,7 @@ export class Player {
     this.godMode = false;
     this.infiniteAmmo = false;
     this.superSpeed = false;
+    this.noclip = false;
     this.statsVersion = 0; // incrémenté quand les atouts changent (invalide le cache des stats d'arme)
     this.lastMouse = -99;  // game.time du dernier mouvement de souris (recentrage de la vue du conducteur)
     this.ride = new RideCam(this); // vue à la troisième personne sur une moto
@@ -195,6 +196,7 @@ export class Player {
     this.hasAxe = false; this.pullQ = null; this.gustQ = null; // Hache du Bourreau (récompense de la finale) ; attirance des Chaînes
     this.vault = null; this.vaultCd = 0; this.vaultReady = false; // enjambement (voir tryVault)
     this.crouching = false; this.crouchToggle = false; this.crouchK = 0; this._crouchDownAt = 0;
+    this.noclip = false;
     this.ride?.reset();
 
     // Inventaire d'armes (pistolet de départ avec accessoires aléatoires)
@@ -571,7 +573,41 @@ export class Player {
     // ---- déplacement ----
     const veh = this.vehicle; // { v, seat } quand on est sur une moto
     let moving = false, sprinting = false, onGround = true;
-    if (veh) {
+    if (this.noclip) {
+      // Free-flight noclip: zero gravity, zero collision, forward follows 3D camera pitch
+      this.crouching = false; this.crouchToggle = false;
+      this.vault = null; this.vaultReady = false; this.onTram = null;
+      this.gustQ = null; this.pullQ = null;
+      this.airT = 0; this.peakY = this.pos.y; this.jumpSprint = false; this.wasGrounded = false;
+      this.vy = 0;
+      const B = this.game.binds;
+      const mx = (B.down('right', K) ? 1 : 0) - (B.down('left', K) ? 1 : 0);
+      const mz = (B.down('forward', K) ? 1 : 0) - (B.down('back', K) ? 1 : 0);
+      const my = (B.down('jump', K) ? 1 : 0) - (B.down('crouch', K) || K.ControlRight ? 1 : 0);
+      moving = (mx !== 0 || mz !== 0 || my !== 0) && !this.dead;
+      sprinting = !this.dead && B.down('sprint', K);
+      let speed = sprinting ? 26 : 11;
+      if (this.superSpeed) speed *= 2.2;
+      let fx = 0, fy = 0, fz = 0;
+      if (moving) {
+        const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
+        const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
+        fx = cos * mx - sin * cp * mz;
+        fy = sp * mz + my;
+        fz = -sin * mx - cos * cp * mz;
+        const len = Math.hypot(fx, fy, fz) || 1;
+        fx = (fx / len) * speed; fy = (fy / len) * speed; fz = (fz / len) * speed;
+      }
+      const k = Math.min(1, dt * 14);
+      this.vel.x += (fx - this.vel.x) * k;
+      this.vel.y += (fy - this.vel.y) * k;
+      this.vel.z += (fz - this.vel.z) * k;
+      this.pos.x += this.vel.x * dt;
+      this.pos.y += this.vel.y * dt;
+      this.pos.z += this.vel.z * dt;
+      this.region = 0;
+      onGround = false;
+    } else if (veh) {
       // sur une moto : le joueur suit la selle (la moto est simulée par Vehicle) et sa vue tourne avec elle
       this.crouching = false; this.crouchToggle = false;
       veh.v.hipWorld(veh.seat, this._v);
