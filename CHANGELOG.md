@@ -2,6 +2,13 @@
 
 Chaque changement est poussé sur `main` (déploiement Render) avec un nouveau numéro de version et sa description ici.
 
+## v0.128.0 (2026-12-26)
+- **Mode Noclip (vol libre)** : permet de traverser murs, plafonds et sols pour explorer librement la carte (réservé au solo et à l'hôte).
+- **Activation** : raccourci rapide **`F8`** en jeu ou bouton **`NOCLIP / VOL LIBRE (F8)`** dans le Menu Mods (**`F9`** → onglet `JOUEUR`), avec indicateur **`NOCLIP: ON/OFF`** dans l'en-tête.
+- **Contrôles 3D** : déplacement suivant le regard (AZERTY/QWERTY et touches remappées pris en charge), **`Espace`** pour monter, **`Ctrl`/`C`** pour descendre, **`Maj`** pour accélérer (`26 m/s`, `× 2,2` avec Super Vitesse).
+- **Sécurité** : désactive gravité, collisions, headbob, bruits de pas et dégâts de chute ; fait descendre proprement du véhicule si activé en conduisant ; replace automatiquement en surface si désactivé sous terre.
+- Vérifié : build Vite (`13,50 s`), test headless Chrome (`F8`, montée `y=-0.1 → 4.8`, vol 3D `dz=-10.16 / dy=+6.15`, passage sous terre `-5.37`, retour surface `-0.1`, bouton et pill `NOCLIP: ON` du Menu Mods, `0` erreur console). / Non vérifié : ressenti caméra en partie complète et refus invité en co-op (`/mp`).
+
 ## v0.127.0 (2026-12-24)
 - **Immeuble pilote aménagé (Marché-Neuf, à 20 m du départ)** : refonte complète de l'intérieur sur 3 niveaux (rez-de-chaussée, 1er et 2e étages) avant déploiement sur le reste de la ville.
 - **Rez-de-chaussée — Café alsacien abandonné** : poutres apparentes ancrées sur pilastres en chêne, comptoir en noyer (caisse enregistreuse en laiton, machine à espresso, bouteilles, 3 tabourets de bar), étagère murale garnie, tableau menu, 3 tables bistrot avec chaises, tapis, appliques murales, caisse de soins et sacs de sable près de l'escalier payant.
