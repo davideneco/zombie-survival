@@ -1103,7 +1103,7 @@ export const CONFIG = {
   graphics: {
     levels: [
       { name: 'Rapide', pixelRatio: 0.75, shadows: false, softShadows: false, shadowSize: 1024, shadowEvery: 2, clouds: false, post: false, facade: 30, trees: 'ball', particles: 0.5, decals: 16 },
-      { name: 'Normale', pixelRatio: 1, shadows: true, softShadows: false, shadowSize: 1024, shadowEvery: 2, clouds: true, post: true, facade: 60, trees: 'cards', particles: 1, decals: 36 },
+      { name: 'Normale', pixelRatio: 1, shadows: true, softShadows: false, shadowSize: 2048, shadowEvery: 2, clouds: true, post: true, facade: 60, trees: 'cards', particles: 1, decals: 36 },
       { name: 'Haute', pixelRatio: 'device', shadows: true, softShadows: true, shadowSize: 2048, shadowEvery: 2, clouds: true, post: true, facade: 110, trees: 'cards+branches', particles: 1, decals: 64 },
     ],
     // tone mapping : 'aces' | 'agx' | 'neutral' ; exposition de base (multipliée par Luminosité des Options et par la zone)
@@ -1131,7 +1131,7 @@ export const CONFIG = {
     trees: { range: 185, rebuild: 12, cards: [14, 24], cardSize: [2.1, 3.1], crownRadius: 2.3, crownHeight: 1.0, atlas: 512, branches: 5, sway: 0.035 },
     // sol (ground.js) : pixel du champ de distance aux façades (m), largeur du trottoir / de la bordure / du caniveau (m), hauteur d'une rangée de dalles (m),
     // flaques (seuil du bruit de ... à ..., gain des reflets, assombrissement), plaques d'égout (maille en m, probabilité par maille)
-    ground: { cell: 1, apron: 0.95, kerb: 0.16, gutter: 0.4, slab: 0.45, puddle: { from: 0.61, to: 0.68, reflect: 1.75, darken: 0.26 }, manholeGrid: 34, manholeChance: 0.9 },
+    ground: { cell: 1, apron: 0.95, kerb: 0.16, gutter: 0.4, slab: 0.45, puddle: { from: 0.61, to: 0.68, reflect: 1.15, darken: 0.26 }, manholeGrid: 34, manholeChance: 0.9 },
     // vitraux (cathedral.js, cath/) : intensité des taches de lumière colorée au sol (couleur de matériau, additive : la cathédrale garde sa pénombre)
     glass: { poolColor: 0x3c3c3c },
     // distance de coupure des détails (detailCull.js, tous les 0,25 s) : tuiles de bâtiments, machines, armes murales, bornes au-delà de fog / densité du brouillard m
@@ -1150,7 +1150,7 @@ export const CONFIG = {
     sky: { moonElevation: 0.72, moonAzimuth: 0.53, moonSize: 0.034, cloudCover: 1, cloudNight: '#202e46' },
     // Haute : rendu dans une cible multi-échantillonnée (samples) + passe finale (SSAO, halo, god rays, étalonnage LUT, netteté, grain, CA périphérique, gouttes sur lentille) ; désactivable ici
     // (au-delà de maxPixels : rendu direct sans étalonnage, la cible multi-échantillonnée coûterait trop de mémoire ; au-delà de msaa2Pixels : 2 échantillons)
-    post: { enabled: true, samples: 2, msaa2Pixels: 2400000, maxPixels: 4300000, sharpen: 0.11, haze: 0.20, rays: 0.13, ca: 0.0030, rainLens: 0.36, grain: 0.008, vignette: 0.18 },
+    post: { enabled: true, samples: 2, msaa2Pixels: 2400000, maxPixels: 4300000, sharpen: 0.11, haze: 0.10, rays: 0.13, ca: 0.0030, rainLens: 0.36, grain: 0.008, vignette: 0.18 },
     // occlusion ambiante en espace écran (SSAO demi-résolution, Haute uniquement, depuis le DepthTexture natif : 0 appel géométrique de plus)
     ao: { enabled: true, strength: 0.88, radius: 1.95, bias: 0.020 },
     // halo lumineux (Haute seulement, graphics.js) : seuil et adoucissement sur l'image tone-mappée (0..1), intensité, rayon du flou (texels à demi-résolution),

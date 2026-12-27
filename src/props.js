@@ -134,7 +134,7 @@ export function createProps() {
     wood: new THREE.MeshStandardMaterial({ color: 0xffffff, map: plankTex(), roughness: 0.84 }),
     woodPlain: new THREE.MeshStandardMaterial({ color: 0x5a3c24, roughness: 0.82 }),
     pewWood: new THREE.MeshStandardMaterial({ color: 0xffffff, map: oakTex(), roughness: 0.58 }),
-    carPaint: reflective(new THREE.MeshStandardMaterial({ color: 0xc8c8c8, roughness: 0.28, metalness: 0.14 }), 0.85),
+    carPaint: reflective(new THREE.MeshStandardMaterial({ color: 0xc8c8c8, roughness: 0.16, metalness: 0.20 }), 1.5),
     glass: reflective(new THREE.MeshStandardMaterial({ color: 0x05080d, roughness: 0.04, metalness: 0.85 }), 2.2),
     tyre: new THREE.MeshStandardMaterial({ color: 0x16171a, roughness: 0.88 }),
     chrome: reflective(new THREE.MeshStandardMaterial({ color: 0xb2b8c0, roughness: 0.20, metalness: 0.92 }), 1.6),
