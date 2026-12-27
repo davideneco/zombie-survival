@@ -4,6 +4,7 @@ import { BUILDERS, wreckMaterial } from './vehicleModels.js';
 import { fx } from './fx.js';
 import { terrainY } from './terrain.js';
 import { bodyMethods } from './vehicleCrash.js';
+import { VehiclePhysics } from './vehiclePhysics.js';
 
 // Motos et vélos : conduite, places (conducteur / passager), collisions, zombies écrasés, synchro réseau.
 //  - Le client du CONDUCTEUR simule la moto et diffuse son état 20 fois par seconde ; tous les autres l'interpolent.
@@ -18,6 +19,7 @@ import { bodyMethods } from './vehicleCrash.js';
 const angDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const r2 = (v) => Math.round(v * 100) / 100;
+const r3 = (v) => Math.round(v * 1000) / 1000;
 const r1 = (v) => Math.round(v * 10) / 10;
 const fl = { y: 0, region: 0 };
 const tmpV = new THREE.Vector3();
@@ -30,6 +32,7 @@ export class Vehicle {
     this.type = type;
     this.variant = spawn.variant ?? 0;
     this.def = CONFIG.vehicles.types[type];
+    this.physics = new VehiclePhysics(this);
     this.spawn = { x: spawn.x, z: spawn.z, yaw: spawn.yaw };
     this.model = BUILDERS[type](this.variant);
     this.station = spawn.station ?? -1; // station de vélos d'attache (-1 : une moto de parking)
@@ -63,6 +66,7 @@ export class Vehicle {
     this.hp = this.def.hp; this.state = 'ok'; this.burnT = 0; this.wreckT = 0; this.hpDirty = false; this.hpSendT = 0;
     this.respawnRound = 0; this.respawnPending = false; this.respawnRetry = 0; this.fxAcc = 0; this.alarmT = 0;
     this.fuel = this.def.tank; this.fuelLock = 0; this.missCd = 1; this.missT = 0; this.beepT = 0; this.dryNoted = false;
+    this.physics.reset();
     this.seats.fill(null);
     this.setWreckLook(false);
     this.group.visible = true;
@@ -179,6 +183,7 @@ export class Vehicle {
           t: 'v_state', id: this.id, x: r2(this.pos.x), y: r2(this.pos.y || 0), z: r2(this.pos.z), yaw: r2(this.yaw),
           spd: r2(this.speed), st: r2(this.steer), ln: r2(this.lean), fu: r1(this.fuel),
           pt: r2(this.pitch || 0), sy: r2(this.suspY || 0), vl: r2(this.vLat || 0), br: this.braking ? 1 : 0, th: this.throttle || 0, gr: this.gear || 1,
+          pw: r3(this.physics.serviceFraction()),
         });
       }
     }
@@ -246,6 +251,7 @@ export class Vehicle {
     }
     this.wheelRot += (this.speed / m.wheelRadius) * dt;
     for (const w of m.wheels) w.rotation.x = -this.wheelRot;
+    this.physics.applyToModel(m);
     if (m.crank) m.crank.rotation.x = -this.wheelRot * m.crankRatio; // le pédalier tourne avec les roues
 
     // Phares avant, feux stop dynamiques et feux de recul
@@ -335,8 +341,9 @@ export class Vehicle {
     if (!dry && this.fuel > 0) this.dryNoted = false;
 
     // vitesse : courbe de couple par rapport, boîte automatique ou manuelle, freinage progressif réaliste
+    const mods = this.physics.modifiers(dt, { fwdKey, backKey, hb, steerIn, dry, miss });
     const isRwd = D.drivetrain === 'RWD', isAwd = D.drivetrain === 'AWD';
-    const aeroDrag = D.isCar ? (0.0065 * sp * Math.abs(sp) + D.drag * Math.abs(sp) + 0.42) : (D.drag * Math.abs(sp) + 0.60);
+    const aeroDrag = mods.drag;
     const coast = () => { const drag = aeroDrag * dt; sp = Math.abs(sp) <= drag ? 0 : sp - Math.sign(sp) * drag; };
     if (this.shiftT > 0) this.shiftT = Math.max(0, this.shiftT - dt);
     if (this.shiftCd > 0) this.shiftCd = Math.max(0, this.shiftCd - dt);
@@ -356,7 +363,7 @@ export class Vehicle {
     } else {
       this.brakePress = Math.max(0, (this.brakePress || 0) - dt * 9);
     }
-    const effBrake = D.brake * (0.25 + 0.75 * this.brakePress) + 0.004 * sp * sp;
+    const effBrake = (D.brake * (0.25 + 0.75 * this.brakePress) + 0.004 * sp * sp) * mods.brake;
 
     const curGearTop = tops ? tops[this.gear - 1] : (D.maxSpeed * (this.gear / gears));
     const prevGearTop = tops ? (this.gear > 1 ? tops[this.gear - 2] : 0) : (D.maxSpeed * ((this.gear - 1) / gears));
@@ -393,8 +400,8 @@ export class Vehicle {
           }
         }
         // Pendant un passage de rapport (shiftT), le véhicule conserve son élan sans retomber sous le seuil du rapport
-        const shiftMult = this.shiftT > 0 ? 0.35 : 1.0;
-        sp += D.accel * torqueCurve * shiftMult * dt;
+        const shiftMult = mods.shiftPower;
+        sp += D.accel * torqueCurve * mods.power * shiftMult * dt;
         if (isManual && sp > curGearTop && torqueCurve > 0) sp = curGearTop;
       }
     } else if (backKey && !fwdKey) {
@@ -403,7 +410,7 @@ export class Vehicle {
         sp = Math.max(0, sp - effBrake * dt);
         this.braking = true;
       } else {
-        sp = Math.max(-(dry ? Math.min(D.reverseSpeed, FU.pushSpeed) : D.reverseSpeed), sp - (dry ? FU.pushAccel : D.accel * 0.48) * dt);
+        sp = Math.max(-(dry ? Math.min(D.reverseSpeed, FU.pushSpeed) : D.reverseSpeed), sp - (dry ? FU.pushAccel : D.accel * 0.48 * mods.power) * dt);
       }
     } else {
       coast();
@@ -434,11 +441,11 @@ export class Vehicle {
       const hbDecel = D.brake * (D.isCar ? (isRwd ? 0.42 : 0.48) : 0.75) * dt;
       sp = Math.abs(sp) <= hbDecel ? 0 : sp - Math.sign(sp) * hbDecel;
     }
-    sp = clamp(sp, -D.reverseSpeed, D.maxSpeed);
+    sp = clamp(sp, -D.reverseSpeed, D.maxSpeed * mods.speedCap);
 
     // consommation : ralenti + gaz (marche arrière x 0,6) ; moteur coupé (en feu) ou réservoir vide : rien
     if (tank && on && this.fuel > 0) {
-      const gas = this.throttle === 0 ? 0 : (D.gas + D.perSpeed * Math.abs(sp) / D.maxSpeed) * (this.throttle < 0 ? 0.6 : 1);
+      const gas = this.throttle === 0 ? 0 : (D.gas + D.perSpeed * Math.abs(sp) / D.maxSpeed) * (this.throttle < 0 ? 0.6 : 1) * mods.fuel;
       this.fuel = Math.max(0, this.fuel - (D.idle + gas) * dt);
     }
 
@@ -447,10 +454,10 @@ export class Vehicle {
     const curSteerRate = steerIn !== 0 ? baseSteerRate : baseSteerRate * 1.35;
     this.steer += (steerIn - this.steer) * Math.min(1, dt * curSteerRate);
     const speedFactor = D.steerSpeedFactor ?? (D.isCar ? 0.075 : 0.11);
-    this.steerAngle = this.steer * D.maxSteer / (1 + Math.abs(sp) * speedFactor);
+    this.steerAngle = this.steer * D.maxSteer / (1 + Math.abs(sp) * speedFactor) * mods.steering;
 
     let yawRate = -(sp / D.wheelbase) * Math.tan(this.steerAngle) * (hb ? (isRwd ? 1.75 : 1.45) : 1);
-    const maxYaw = (D.grip * (hb ? (isRwd ? 1.65 : 1.4) : 1)) / Math.max(3.2, Math.abs(sp));
+    const maxYaw = (D.grip * mods.grip * (hb ? (isRwd ? 1.65 : 1.4) : 1)) / Math.max(3.2, Math.abs(sp));
     yawRate = clamp(yawRate, -maxYaw, maxYaw);
 
     const kerb = g.world.kerbAt?.(this.pos.x, this.pos.z) || 0;
@@ -463,7 +470,7 @@ export class Vehicle {
 
       // En Propulsion (RWD), accélérer fort en virage sature le train arrière (survirage au couple / Power Oversteer)
       // En 4x4 Intégral (AWD), le train avant motrice et tire le nez dans la trajectoire (stabilisation active à l'accélération)
-      const powerSlideMult = isRwd && gasOn ? (1 + 0.55 * Math.abs(this.steer)) : (isAwd && gasOn ? 0.72 : 1.0);
+      const powerSlideMult = (isRwd && gasOn ? (1 + 0.55 * Math.abs(this.steer)) : (isAwd && gasOn ? 0.72 : 1.0)) * mods.traction;
       const centrif = yawRate * sp * (hb ? (isRwd ? 0.96 : 0.72) : (isRwd ? 0.40 : 0.24)) * powerSlideMult;
 
       // Adhérence latérale : réduite au frein à main ou en propulsion plein gaz ; augmentée en 4x4 quand les 4 roues tractent
@@ -472,6 +479,7 @@ export class Vehicle {
         : (Math.abs(vLat) > 3.2 ? (isRwd ? 5.8 : 8.8) : (isRwd ? 11.2 : 14.8));
       if (isAwd && gasOn && !hb) latGrip += 3.6; // Le 4x4 se remet en ligne quand on accélère
       if (isRwd && kerb > 0.3) latGrip *= 0.82;  // La GT propulsion patine légèrement sur les vibreurs hauts
+      latGrip *= mods.grip;
 
       const nextVLat = (vLat + centrif * dt) * Math.max(0, 1 - latGrip * dt);
       this.vLat = clamp(nextVLat, -13, 13);
@@ -538,7 +546,7 @@ export class Vehicle {
 
     // Fumée de pneus arrière et traces de gomme en dérapage ou freinage appuyé à haute vitesse
     const hardBrakeSmoke = D.isCar && this.braking && this.brakePress > 0.82 && Math.abs(sp) > 16;
-    const isDrifting = D.isCar && ((hb && Math.abs(sp) > 3) || Math.abs(this.vLat || 0) > 2.1 || hardBrakeSmoke);
+    const isDrifting = D.isCar && ((hb && Math.abs(sp) > 3) || Math.abs(this.vLat || 0) > 2.1 || hardBrakeSmoke || this.physics.tireSlip > 0.85);
     if (isDrifting) this.emitDriftFx(dt);
 
     // Klaxon de voiture (clic gauche ou touche H du conducteur), synchronisé en multijoueur
@@ -564,6 +572,7 @@ export class Vehicle {
       this.pos.y = terrainY(this.pos.x, this.pos.z);
       this.speed = sp;
       if (this.roadkill()) { this.pos.x = ox; this.pos.z = oz; }
+      this.physics.update(dt, { sp: this.speed, prevSp, yawRate, kerb, steerIn, hb, dry, miss });
       this.syncNet();
       return;
     }
@@ -591,6 +600,7 @@ export class Vehicle {
     sp = this.collideBikes(sp, dt);
     this.speed = sp;
     if (this.roadkill()) { this.pos.x = ox; this.pos.z = oz; } // arrêtée net par un zombie au contact : on ne le traverse pas
+    this.physics.update(dt, { sp: this.speed, prevSp, yawRate, kerb, steerIn, hb, dry, miss });
     this.syncNet();
   }
 
@@ -1165,6 +1175,7 @@ export function installVehicles(game, { world, hud, sfx, scene }) {
           pitch: m.pt || 0, suspY: m.sy || 0, vLat: m.vl || 0, braking: !!m.br, throttle: m.th || 0, gear: m.gr || 1,
         };
         if (m.fu != null && performance.now() > v.fuelLock) v.fuel = clamp(+m.fu, 0, v.def.tank); // anciens messages : pas de `fu`
+        if (m.pw != null) v.physics.netWear = clamp(+m.pw, 0, 1); // aggregate maintenance only; per-wheel state stays local
       });
       net.on('v_dent', (m) => { // bosse d'une voiture d'un autre joueur
         const v = this.vehicles[m.id];
@@ -1207,6 +1218,10 @@ export function installVehicles(game, { world, hud, sfx, scene }) {
       net.onHost('v_break', (m) => { const v = this.vehicles[m.id]; if (v && !this.isHost) this.onVehicleBreak(v); });
       net.onHost('v_boom', (m) => { const v = this.vehicles[m.id]; if (v && !this.isHost) this.onVehicleBoom(v, m.x, m.z, false); });
       net.onHost('v_respawn', (m) => { const v = this.rideById(m.id); if (v && !this.isHost) this.respawnVehicle(v); });
+      net.onHost('v_repaired', (m) => {
+        const v = this.rideById(m.id);
+        if (v && !this.isHost) { v.resetDents?.(); v.physics.reset(); v.apply(); }
+      });
       // borne du parking : le client a déjà payé ; l'hôte vérifie et rend la différence (v_refund)
       net.onHost('v_fuel', (m) => { const v = this.vehicles[m.id]; if (v && !this.isHost) this.setFuel(v, m.fu); });
       net.on('v_service', (m) => { if (this.isHost) this.hostService(m.id, m.from, +m.paid || 0); });
@@ -1232,6 +1247,7 @@ export function installVehicles(game, { world, hud, sfx, scene }) {
           sx: r2(v.spawn.x), sz: r2(v.spawn.z), syaw: r2(v.spawn.yaw),
           x: v.pos.x, y: r2(v.pos.y || 0), z: v.pos.z, yaw: v.yaw, seats: v.seats,
           hp: r2(v.hp), fu: r2(v.fuel), st: v.state, wreck: r2(v.wreckT), back: v.respawnRound,
+          pw: r3(v.physics.serviceFraction()),
         })),
         ...(this.tramSnapshot?.() || []),
       ];
@@ -1249,6 +1265,7 @@ export function installVehicles(game, { world, hud, sfx, scene }) {
         v.pos.set(s.x, s.y || 0, s.z); v.yaw = s.yaw; v.speed = 0; v.seats = s.seats.slice(); v.syncNet(); v.apply();
         if (s.hp != null) v.hp = clamp(+s.hp, 0, v.maxHp);
         if (s.fu != null) v.fuel = clamp(+s.fu, 0, v.def.tank);
+        if (s.pw != null) v.physics.netWear = clamp(+s.pw, 0, 1);
         v.respawnRound = s.back || 0;
         if (s.st === 'burning') this.startBurn(v);
         else if (s.st === 'wreck' || s.st === 'gone') {
@@ -1268,7 +1285,8 @@ export function installVehicles(game, { world, hud, sfx, scene }) {
       if (!pk) return null;
       let best = null, bd = R().pumpReach;
       for (const v of this.vehicles) {
-        if (!v.usable || !v.hasTank) continue; // la borne ne sert que les motos (un vélo n'a ni réservoir ni réparation payante)
+        // Survival keeps the original tank-vehicle rule; the free circuit also services bicycles.
+        if (!v.usable || (!v.hasTank && !world.isCircuitTest)) continue;
         const d = Math.hypot(v.pos.x - pk.pump.x, v.pos.z - pk.pump.z);
         if (d <= bd) { bd = d; best = v; }
       }
@@ -1277,15 +1295,19 @@ export function installVehicles(game, { world, hud, sfx, scene }) {
     // Ce que la borne ferait pour la moto : { cost (pts), missing (PV), liters }
     serviceOf(v) {
       const missing = Math.max(0, v.maxHp - v.hp), liters = v.hasTank ? Math.max(0, v.def.tank - v.fuel) : 0;
-      const rawCost = Math.ceil(missing * R().damage.repairPrice + liters * R().fuel.pricePerL - 1e-6);
-      return { missing, liters, cost: world.isCircuitTest ? 0 : rawCost, needed: rawCost > 0 };
+      const S = R().physics.service, wear = v.physics?.serviceFraction?.() || 0;
+      const wearCost = wear > S.threshold ? wear * v.maxHp * R().damage.repairPrice * S.wearCost : 0;
+      const rawCost = Math.ceil(missing * R().damage.repairPrice + liters * R().fuel.pricePerL + wearCost - 1e-6);
+      return { missing, liters, wear, cost: world.isCircuitTest ? 0 : rawCost, needed: rawCost > 0 || (world.isCircuitTest && wear > S.threshold) };
     },
     pumpPrompt(np) {
       if (!np.v) return 'Borne du stand : aucun véhicule à portée (8 m)';
       const sv = this.serviceOf(np.v), name = np.v.def.name;
       if (!sv.needed) return `${name} : plein fait, en parfait état`;
-      if (world.isCircuitTest) return `${game.binds.tag('interact')} Plein + réparation ${name} : GRATUIT (essence ${Math.round(np.v.fuelFrac * 100)} % · PV ${Math.round(np.v.hpFrac * 100)} %)`;
-      return `${game.binds.tag('interact')} Plein + réparation ${name} : ${sv.cost} pts (essence ${Math.round(np.v.fuelFrac * 100)} % · PV ${Math.round(np.v.hpFrac * 100)} %)`;
+      const fuel = np.v.hasTank ? `essence ${Math.round(np.v.fuelFrac * 100)} % · ` : '';
+      const condition = `${fuel}PV ${Math.round(np.v.hpFrac * 100)} % · usure ${Math.round(sv.wear * 100)} %`;
+      if (world.isCircuitTest) return `${game.binds.tag('interact')} Plein + réparation ${name} : GRATUIT (${condition})`;
+      return `${game.binds.tag('interact')} Plein + réparation ${name} : ${sv.cost} pts (${condition})`;
     },
     usePump(np) {
       const v = np.v;
@@ -1327,11 +1349,15 @@ export function installVehicles(game, { world, hud, sfx, scene }) {
     hostService(vid, pid, paid) {
       const v = this.vehicles[vid];
       const refund = (pts) => { if (pts <= 0) return; if (pid == null) this.points += pts; else this.net?.send({ t: 'v_refund', pts }, pid); };
-      if (!v || !v.usable || !v.hasTank) { refund(paid); return; }
+      if (!v || !v.usable || (!v.hasTank && !world.isCircuitTest)) { refund(paid); return; }
       const sv = this.serviceOf(v);
-      if (!sv.needed || sv.cost > paid) { refund(paid); return; } // déjà en parfait état, ou plus abîmée depuis : on rend tout
+      // Circuit service is free; accept a client's wear-only request even if the host replica has not simulated it.
+      if ((!sv.needed && !world.isCircuitTest) || sv.cost > paid) { refund(paid); return; } // déjà en parfait état, ou plus abîmée depuis : on rend tout
       v.hp = v.maxHp;
       v.resetDents?.(); // carrosserie remise à neuf
+      v.physics.reset();
+      v.apply();
+      if (this.isMultiplayer) this.net?.send({ t: 'v_repaired', id: v.id });
       this.flushVehicleHp(v);
       this.setFuel(v, v.def.tank, true);
       refund(paid - sv.cost);

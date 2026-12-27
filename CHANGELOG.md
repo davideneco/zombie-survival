@@ -2,6 +2,14 @@
 
 Chaque changement est poussé sur `main` (déploiement Render) avec un nouveau numéro de version et sa description ici.
 
+## v0.130.0 (2026-12-27)
+- Suspension par roue avec transfert de charge, butées et réactions aux vibreurs.
+- Usure et température des pneus : grip, freinage et direction évoluent ; entretien à la borne, gratuit sur le circuit.
+- Les chocs endommagent aussi le moteur, la boîte, la suspension, les freins et la direction, en plus des PV et des déformations.
+- Aérodynamisme (traînée, downforce, portance), transmission (embrayage, différentiel) et moteur (charge, chaleur, couple, rupteur) enrichis.
+- Usure agrégée et réparations synchronisées en multijoueur ; les vélos conservent leur propulsion humaine.
+Vérifié : build Vite, audit complet du circuit, essais headless GT/4x4/moto/vélo, dérive, chocs, boîte manuelle, panne sèche et réparation solo/multijoueur / Non vérifié : longues sessions manuelles et synchronisation détaillée de chaque pneu entre clients.
+
 ## v0.129.3 (2026-12-27)
 - Le disque du soleil et de la lune est maintenant plus petit et moins éblouissant, avec un halo doux qui ne sature plus l’écran.
 - Vérifié : build Vite, audit complet du circuit et captures en regard direct et périphérique / Non vérifié : appréciation visuelle prolongée dans tous les réglages de qualité.

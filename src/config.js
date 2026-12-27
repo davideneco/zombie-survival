@@ -673,6 +673,15 @@ export const CONFIG = {
     // pushAccel m/s², freins et direction normaux). Borne du parking : « plein + réparation » (pricePerL pts par litre, plus les PV).
     // Jerrican : dropChance par zombie tué, seulement si une moto en état a moins de dropBelow de réservoir, un seul au sol ; +jerrican L.
     fuel: { lowBelow: 0.15, lowBeep: 4, missBelow: 0.05, missEvery: 1.5, missLen: 0.15, pushSpeed: 3, pushAccel: 3, pricePerL: 50, jerrican: 2.5, dropChance: 0.03, dropBelow: 0.5, respawn: 0.4 },
+    // Advanced, bounded vehicle physics. These modifiers extend the arcade model; they do not replace its calibrated baseline.
+    physics: {
+      service: { wearCost: 0.35, threshold: 0.001 },
+      tire: { baseWear: 0.000015, slipWear: 0.0012, brakeWear: 0.00035, kerbWear: 0.0008, heat: 0.12, cool: 0.18, gripLoss: 0.55, tempLoss: 0.25 },
+      suspension: { spring: 70, damper: 13, travel: 0.09, loadTransfer: 0.32, gripLoss: 0.25, kerbWave: 0.35, roadWave: 0.17 },
+      aero: { quadratic: 0.0065, downforce: 0.18, lift: 0.035, damageDrag: 0.25 },
+      transmission: { efficiency: 0.97, clutchRate: 7, differential: 0.18 },
+      engine: { heat: 0.08, cooling: 0.16, powerLoss: 0.35, rpmTorque: 0.08 },
+    },
     // Vue à la troisième personne (touche V : bascule avec la première personne, réglage `tpVehicle` mémorisé). La longueur du bras est propre
     // à chaque moto (type.camArm). Pivot = œil + pivotUp (passager : + pivotRight à droite), lissé (follow, 1/s). Tangage borné. Caméra :
     // trois rayons (décalés de rayOffset), recul `margin`, bras minimal `minArm`, retour à `retreat` m/s ; plafond - ceilingMargin, sol +

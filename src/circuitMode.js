@@ -75,4 +75,24 @@ export function installCircuitMode(game, { world, hud }) {
     vehicle: game.player.vehicle?.v?.type || null,
     position: { x: +game.player.pos.x.toFixed(2), y: +game.player.pos.y.toFixed(2), z: +game.player.pos.z.toFixed(2) },
   });
+
+  // Read-only, on-demand physics inspection for the real headless harness.
+  if (new URLSearchParams(location.search).has('debug')) {
+    game.circuitVehicleTelemetry = (id) => {
+      const v = id == null ? game.player.vehicle?.v : game.vehicles[id];
+      if (!v) return null;
+      return {
+        schema: 1,
+        id: v.id,
+        type: v.type,
+        replica: v.seats[0] !== game.localId(),
+        speed: v.speed,
+        lateralSpeed: v.vLat || 0,
+        steerAngle: v.steerAngle || 0,
+        kerb: world.kerbAt?.(v.pos.x, v.pos.z) || 0,
+        position: { x: v.pos.x, y: v.pos.y, z: v.pos.z },
+        ...v.physics.snapshot(),
+      };
+    };
+  }
 }

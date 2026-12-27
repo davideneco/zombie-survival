@@ -78,6 +78,7 @@ export const bodyMethods = {
       const w = (a) => Math.max(0, a);
       z.front += frac * w(lf / 1.6 + 0.2); z.rear += frac * w(-lf / 1.6 + 0.2); z.right += frac * w(lr / 0.9 + 0.2); z.left += frac * w(-lr / 0.9 + 0.2);
     }
+    this.physics?.addImpactDamage(lf, lr, clamp((v - K.free) / (K.ref - K.free), 0, 1));
     this.crash(v, 'body'); // bruit, secousse de la caméra, blessures du conducteur (le choc ne compte pas deux fois en PV de voiture)
     // bosse : enfoncée vers l'intérieur (sens de la normale du mur), plus profonde et plus large avec la vitesse
     const depth = clamp((v - K.dentFrom) * K.dentScale, 0, K.dentMax);
