@@ -924,7 +924,7 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
     const storageBannerHtml = state.serverPersistent === true
       ? `<div class="acc-msg ok" style="border-color:rgba(34,211,238,0.45);background:rgba(8,51,68,0.45);color:#a5f3fc">⚡ <b>Base Neon PostgreSQL active</b> — vos comptes, stats, réglages et classements sont permanents (zéro perte au redémarrage du serveur).</div>`
       : state.serverPersistent === false
-        ? `<div class="acc-msg info" style="border-color:rgba(251,191,36,0.45);background:rgba(120,53,15,0.35);color:#fde68a">⚠ <b>Stockage serveur temporaire (JSON)</b> — sur Render, définissez la variable <code>DATABASE_URL</code> (Neon PostgreSQL gratuit) pour ne jamais rien perdre au redémarrage. Vos données restent copiées en local et exportables en <code>.json</code>.</div>`
+        ? `<div class="acc-msg info" style="border-color:rgba(251,191,36,0.45);background:rgba(120,53,15,0.35);color:#fde68a">⚠ <b>Stockage serveur temporaire (JSON)</b> — réservé à un test local jetable. En production, <code>DATABASE_URL</code> (Neon PostgreSQL) est obligatoire pour éviter toute perte au redémarrage. Vos données restent copiées en local et exportables en <code>.json</code>.</div>`
         : '';
 
     const histHtml = state.history.length
@@ -1075,7 +1075,7 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
           <form class="acc-form-card" id="formAccReauth">
             <div class="acc-sec-title">🔄 RESYNCHRONISER APRÈS REDÉMARRAGE SERVEUR</div>
             <p class="acc-form-note">Votre progression locale complète (${st.xp.toLocaleString('fr-FR')} XP · Niv. ${info.level} + réglages) est intacte ! Saisissez votre mot de passe pour la ré-envoyer immédiatement sur le serveur.</p>
-            <div class="acc-field"><label>Mot de passe</label><input type="password" id="accReauthPass" minlength="4" maxlength="64" required autocomplete="current-password" /></div>
+            <div class="acc-field"><label>Mot de passe</label><input type="password" id="accReauthPass" minlength="4" maxlength="128" required autocomplete="current-password" /></div>
             <button type="submit" class="btn acc-btn-primary">RECONNECTER &amp; RESTAURER</button>
           </form>
         ` : ''}
@@ -1083,8 +1083,8 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
         <form class="acc-form-card" id="formAccPassword">
           <div class="acc-sec-title">🔒 CHANGER DE MOT DE PASSE</div>
           <div class="acc-backup-row">
-            <input type="password" id="accOldPass" minlength="4" maxlength="64" required placeholder="Mot de passe actuel" autocomplete="current-password" />
-            <input type="password" id="accNewPass" minlength="4" maxlength="64" required placeholder="Nouveau mot de passe (4+ car.)" autocomplete="new-password" />
+            <input type="password" id="accOldPass" minlength="4" maxlength="128" required placeholder="Mot de passe actuel" autocomplete="current-password" />
+            <input type="password" id="accNewPass" minlength="12" maxlength="128" required placeholder="Nouveau mot de passe (12+ car.)" autocomplete="new-password" />
             <button type="submit" class="btn acc-btn-sub">MODIFIER</button>
           </div>
         </form>
@@ -1096,7 +1096,7 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
             <div class="acc-sec-title">🔑 SE CONNECTER</div>
             <p class="acc-form-note">Retrouvez votre compte, votre niveau, vos réglages et vos statistiques de carrière.</p>
             <div class="acc-field"><label for="accLoginUser">Pseudo</label><input type="text" id="accLoginUser" maxlength="16" required autocomplete="username" placeholder="Ex: Survivor67" /></div>
-            <div class="acc-field"><label for="accLoginPass">Mot de passe</label><input type="password" id="accLoginPass" minlength="4" maxlength="64" required autocomplete="current-password" placeholder="••••" /></div>
+            <div class="acc-field"><label for="accLoginPass">Mot de passe</label><input type="password" id="accLoginPass" minlength="4" maxlength="128" required autocomplete="current-password" placeholder="••••" /></div>
             <button type="submit" class="btn acc-btn-primary">CONNEXION</button>
           </form>
 
@@ -1104,7 +1104,7 @@ export function installAccount(game, { hud, sfx, onProfileChange, onLevelChange 
             <div class="acc-sec-title">✨ CRÉER UN COMPTE</div>
             <p class="acc-form-note">Votre progression actuelle (${st.xp.toLocaleString('fr-FR')} XP · Niv. ${info.level}) et vos réglages seront importés automatiquement.</p>
             <div class="acc-field"><label for="accRegUser">Pseudo (3–16 car.)</label><input type="text" id="accRegUser" minlength="3" maxlength="16" required autocomplete="username" value="${esc(game.playerName || '')}" /></div>
-            <div class="acc-field"><label for="accRegPass">Mot de passe (4+ car.)</label><input type="password" id="accRegPass" minlength="4" maxlength="64" required autocomplete="new-password" placeholder="Minimum 4 caractères" /></div>
+            <div class="acc-field"><label for="accRegPass">Mot de passe (12+ car.)</label><input type="password" id="accRegPass" minlength="12" maxlength="128" required autocomplete="new-password" placeholder="Minimum 12 caractères" /></div>
             <button type="submit" class="btn acc-btn-go">CRÉER &amp; LIER MON PROFIL</button>
           </form>
         </div>

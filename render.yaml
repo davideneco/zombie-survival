@@ -10,6 +10,10 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "1"
       - key: DATABASE_URL
         sync: false # Coller ici votre chaîne de connexion Neon PostgreSQL (postgresql://...@ep-....neon.tech/neondb?sslmode=require)
       - key: AUTH_SECRET

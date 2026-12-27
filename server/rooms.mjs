@@ -3,6 +3,7 @@
 import { WebSocketServer } from 'ws';
 import { CONFIG, MAPS } from '../src/config.js';
 import { cleanChat } from '../src/chatText.js';
+import { validateMessage } from './protocol.mjs';
 
 const MAX_PLAYERS = 4;
 const CHAR_COUNT = 8; // personnages jouables (src/characters.js)
@@ -61,7 +62,8 @@ function leave(ws) {
 function onMessage(ws, raw) {
   let msg;
   try { msg = JSON.parse(raw); } catch { return; }
-  if (!msg || typeof msg !== 'object') return; // `null`, un nombre… : rien à lire
+  const currentRoom = rooms.get(ws.room);
+  if (!validateMessage(msg, { isHost: currentRoom?.host === ws.pid, joined: Boolean(currentRoom) })) return;
   const name = cleanText(String(msg.name || '')) || 'Joueur';
 
   if (msg.t === 'leave') {
@@ -134,7 +136,9 @@ export function attachMultiplayer(httpServer) {
   wss.on('connection', (ws) => {
     ws.pid = nextId++;
     ws.room = null;
-    ws.on('message', (raw) => onMessage(ws, raw.toString()));
+    ws.on('message', (raw) => {
+      try { onMessage(ws, raw.toString()); } catch {}
+    });
     ws.on('close', () => leave(ws));
     ws.on('error', () => {});
   });
