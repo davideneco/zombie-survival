@@ -600,6 +600,7 @@ export function createGraphics({ renderer, scene, camera, hemi, moon, settings }
   // Pre-allocated scratch vectors for screen-space volumetric god rays (zero GC per frame)
   const _lDir = new THREE.Vector3(), _cFwd = new THREE.Vector3(), _lProj = new THREE.Vector3();
   const _rayNight = new THREE.Color(0x8bb0ee), _rayDay = new THREE.Color(0xffdfa8);
+  const smoothRange = (x, a, b) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
   if (renderer.info) renderer.info.autoReset = false; // les statistiques (appels, triangles) couvrent la scène ET la passe finale
   api.render = () => {
     if (renderer.info?.reset) renderer.info.reset();
@@ -625,11 +626,13 @@ export function createGraphics({ renderer, scene, camera, hemi, moon, settings }
     ).normalize();
     camera.getWorldDirection(_cFwd);
     const facing = _cFwd.dot(_lDir);
-    if (facing > 0.12 && (PC.rays ?? 0) > 0.001) {
+    // Fade across a wide angle instead of switching rays off at a hard facing threshold.
+    const rayVis = smoothRange(facing, -0.20, 0.80);
+    const rayBase = (PC.rays ?? 0.16) * (api.world?.isCircuitTest ? 0.45 : 1);
+    if (rayVis > 0.0001 && rayBase > 0.001) {
       _lProj.copy(camera.position).addScaledVector(_lDir, 220).project(camera);
       U.uLightScreen.value.set(_lProj.x * 0.5 + 0.5, _lProj.y * 0.5 + 0.5);
-      const vis = Math.min(1, (facing - 0.12) / 0.55);
-      U.uRayStrength.value = (PC.rays ?? 0.16) * vis * vis * (0.78 + 0.48 * dayK);
+      U.uRayStrength.value = rayBase * rayVis * (0.78 + 0.48 * dayK);
       U.uRayCol.value.copy(_rayNight).lerp(_rayDay, dayK);
     } else {
       U.uRayStrength.value = 0;
@@ -654,7 +657,7 @@ export function createGraphics({ renderer, scene, camera, hemi, moon, settings }
     const H = P.halo;
     if (H) { // halo : seuil -> flou horizontal -> flou vertical (demi-résolution), puis ajouté par la passe finale
       const R = G().halo.radius, au = 1 - G().halo.dawnFade * Math.min(1, api.skyK * 1.6);
-      P.mat.uniforms.uHalo.value = G().halo.intensity * au;
+      P.mat.uniforms.uHalo.value = G().halo.intensity * au * (api.world?.isCircuitTest ? 0.65 : 1);
       H.bright.uniforms.uThr.value.set(G().halo.threshold, G().halo.knee);
       renderer.setRenderTarget(H.a); H.qBright.render(renderer);
       H.blur.uniforms.tDiffuse.value = H.a.texture; H.blur.uniforms.uDir.value.set(R / H.w, 0);

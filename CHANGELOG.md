@@ -2,6 +2,11 @@
 
 Chaque changement est poussé sur `main` (déploiement Render) avec un nouveau numéro de version et sa description ici.
 
+## v0.129.2 (2026-12-27)
+- Le circuit Strasbourg Ring est maintenant éclairé en plein jour, avec un ciel plus dégagé, un brouillard plus léger et des lampes atténuées.
+- Le soleil et la lune ont un halo plus large et moins éblouissant ; les rayons s’estompent progressivement quand on tourne la caméra au lieu de disparaître brutalement.
+- Vérifié : build Vite, audit complet, captures diurnes, transition angulaire, conduite headless, test du shader lunaire et manche Strasbourg / Non vérifié : appréciation visuelle prolongée sur navigateur graphique et dans tous les réglages de qualité.
+
 ## v0.129.1 (2026-12-27)
 - Le message « Circuit d’essai libre — choisissez un véhicule avec E » ne s’affiche plus en permanence : les invites apparaissent uniquement près d’un véhicule, d’une borne ou en conduite.
 - Vérifié : build Vite, audit complet du circuit et tests headless loin des véhicules, près d’une voiture et en conduite / Non vérifié : contrôle manuel prolongé sur navigateur graphique.

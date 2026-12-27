@@ -75,10 +75,13 @@ export async function buildCircuitWorld(scene, renderer) {
   // ------------------------------------------------------------------ Ciel & Environnement
   const sky = new THREE.Group();
   const dome = makeSkyDome(300);
+  // Softer circuit glare and a little more open sky; survival keeps the defaults.
+  dome.uniforms.uGlare.value = 0.50;
+  dome.setCloud(0.60);
   sky.add(dome.mesh);
   const skyApi = {
     group: sky, dome: dome.mesh,
-    setGradient: dome.setGradient, setK: dome.setK, setCloud: dome.setCloud,
+    setGradient: dome.setGradient, setK: dome.setK, setCloud: (v) => dome.setCloud(v * 0.60),
     update: dome.update, stars: null,
   };
   scene.add(sky);
@@ -760,6 +763,7 @@ export async function buildCircuitWorld(scene, renderer) {
   return {
     isCircuitTest: true,
     isFreeRoam: true,
+    isDaylight: true,
     noZombies: true,
     half, blockers, spawnPoints: [spawn], windowSpawns: [],
     pickWindow: () => null,
@@ -802,4 +806,35 @@ export async function buildCircuitWorld(scene, renderer) {
     },
     mapName: 'Strasbourg Ring — Circuit d’essai',
   };
+}
+
+// Fixed daytime rig for the free-roam circuit. The survival map keeps its own sky cycle.
+export function applyCircuitDaylight({ scene, world, hemi, moon, moonOffset, gfx, brightness = 1 }) {
+  const hemiBase = 0.55, fogDensity = 0.0105;
+  scene.background.setHex(0x8fa3b8);
+  scene.fog.color.setHex(0x9aa8b4);
+  scene.fog.density = fogDensity;
+  hemi.color.setHex(0x93a5b8);
+  hemi.groundColor.setHex(0x35302a);
+  hemi.intensity = hemiBase * brightness;
+  moon.color.setHex(0xffeed0);
+  moon.intensity = 2.2;
+  // Match the sun direction used by sky.js and the screen-space rays.
+  moonOffset.set(58, 48, -64);
+  moon.target.position.set(world.startPos?.x ?? 0, 0, world.startPos?.z ?? 0);
+  moon.position.copy(moon.target.position).add(moonOffset);
+  world.sky?.setGradient('#2e4a72', '#7e97b0', '#b9c4cc');
+  world.sky?.setK?.(1);
+  world.setLampScale?.(0.08);
+  world.update?.(world.startPos?.x ?? 0, world.startPos?.z ?? 0, 0);
+  scene.userData.skyBase = {
+    hemiBase,
+    hemiI: hemiBase * brightness,
+    fogD: fogDensity,
+    hemiSky: hemi.color.clone(),
+    hemiGround: hemi.groundColor.clone(),
+    fogColor: scene.fog.color.clone(),
+  };
+  gfx.onSky(1);
+  gfx.applyExposure();
 }

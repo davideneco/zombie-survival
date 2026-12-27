@@ -19,7 +19,7 @@ const VERT = /* glsl */`
 
 const FRAG = /* glsl */`
   uniform vec3 uTop, uMid, uBot, uCloudNight, uMoonDir;
-  uniform float uTime, uMoon, uCloud, uDay, uMoonSize, uRidge;
+  uniform float uTime, uMoon, uCloud, uDay, uMoonSize, uRidge, uGlare;
   varying vec3 vDir;
 
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -35,6 +35,8 @@ const FRAG = /* glsl */`
   }
 
   void main() {
+    float glare = clamp(uGlare, 0.0, 1.0);
+    float spread = 1.0 - glare;
     vec3 d = normalize(vDir);
     float up = max(d.y, 0.0);
     float v = asin(clamp(d.y, -1.0, 1.0)) / 3.14159265 + 0.5; // 1 au zénith, 0.5 à l'horizon
@@ -45,9 +47,9 @@ const FRAG = /* glsl */`
     vec3 sunDir = normalize(vec3(0.58, mix(0.18, 0.48, uDay), -0.64));
     vec3 lightDir = normalize(mix(uMoonDir, sunDir, uDay));
     float ld = max(dot(d, lightDir), 0.0);
-    float mie = pow(ld, 10.0) * 0.22 + pow(ld, 52.0) * 0.36;
+    float mie = pow(ld, mix(10.0, 5.0, spread)) * mix(0.22, 0.12, spread) + pow(ld, mix(52.0, 20.0, spread)) * mix(0.36, 0.18, spread);
     vec3 mieCol = mix(vec3(0.10, 0.16, 0.30), vec3(0.95, 0.78, 0.56), uDay);
-    col += mieCol * mie * (0.20 + 0.65 * horizonBand);
+    col += mieCol * mie * (0.20 + 0.65 * horizonBand) * glare;
     col = mix(col, mix(vec3(0.025, 0.038, 0.072), vec3(0.62, 0.74, 0.88), uDay), horizonBand * 0.30);
 
     // Nuages volumétriques (2 couches + liseré argenté / sous-face ombrée)
@@ -90,19 +92,19 @@ const FRAG = /* glsl */`
     // Disque solaire doux de jour
     if (uDay > 0.05) {
       float sd = max(dot(d, sunDir), 0.0);
-      float sDisc = smoothstep(0.9992, 0.9997, sd);
-      float sGlow = pow(sd, 140.0) * 0.55 + pow(sd, 20.0) * 0.14;
-      col += vec3(1.0, 0.91, 0.74) * (sGlow + sDisc * 1.9) * uDay * (1.0 - 0.85 * dens);
+      float sDisc = smoothstep(0.9992 - (1.0 - glare) * 0.0008, 0.9997, sd);
+      float sGlow = pow(sd, mix(140.0, 48.0, spread)) * mix(0.55, 0.22, spread) + pow(sd, mix(20.0, 8.0, spread)) * mix(0.14, 0.08, spread);
+      col += vec3(1.0, 0.91, 0.74) * (sGlow + sDisc * mix(1.9, 1.1, spread)) * uDay * glare * (1.0 - 0.85 * dens);
     }
 
     // Lune : disque légèrement tacheté + halo (cachés par les nuages épais)
     if (uMoon > 0.0) {
       float cr = cos(uMoonSize);
-      float disc = smoothstep(cr, cr + 0.00035, md);
+      float disc = smoothstep(cr, cr + 0.00035 + (1.0 - glare) * 0.0010, md);
       float maria = vnoise(d.xy * 90.0 + d.z * 40.0) * 0.5 + vnoise(d.zy * 210.0) * 0.25;
-      vec3 moonCol = vec3(0.96, 0.94, 0.86) * (2.1 - 0.85 * maria);
-      float halo = pow(md, 680.0) * 0.52 + pow(md, 60.0) * 0.16 + pow(md, 9.0) * 0.045;
-      col += uMoon * (halo * vec3(0.45, 0.62, 0.96) * (1.0 - 0.65 * dens));
+      vec3 moonCol = vec3(0.96, 0.94, 0.86) * (mix(2.1, 1.25, spread) - mix(0.85, 0.45, spread) * maria) * glare;
+      float halo = pow(md, mix(680.0, 240.0, spread)) * mix(0.52, 0.20, spread) + pow(md, mix(60.0, 20.0, spread)) * mix(0.16, 0.07, spread) + pow(md, mix(9.0, 4.0, spread)) * mix(0.045, 0.025, spread);
+      col += uMoon * glare * (halo * vec3(0.45, 0.62, 0.96) * (1.0 - 0.65 * dens));
       col = mix(col, moonCol, disc * uMoon * (1.0 - 0.92 * dens));
     }
 
@@ -131,7 +133,7 @@ export function makeSkyDome(radius = 300) {
   const uniforms = {
     uTop: { value: new THREE.Color('#020408') }, uMid: { value: new THREE.Color('#050912') }, uBot: { value: new THREE.Color('#070c16') },
     uCloudNight: { value: new THREE.Color('#161c28') }, uMoonDir: { value: new THREE.Vector3(Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az)).normalize() },
-    uTime: { value: 0 }, uMoon: { value: 1 }, uCloud: { value: C.cloudCover }, uDay: { value: 0 }, uMoonSize: { value: C.moonSize }, uRidge: { value: 0 },
+    uTime: { value: 0 }, uMoon: { value: 1 }, uCloud: { value: C.cloudCover }, uDay: { value: 0 }, uMoonSize: { value: C.moonSize }, uRidge: { value: 0 }, uGlare: { value: 1 },
   };
   const mat = new THREE.ShaderMaterial({ uniforms, vertexShader: VERT, fragmentShader: FRAG, side: THREE.BackSide, depthWrite: false, depthTest: true, fog: false });
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 32, 20), mat);

@@ -4,7 +4,7 @@ import { warmUpload } from './gpuOnly.js';
 import { shareProgramFlags } from './programShare.js';
 import { CONFIG, MAPS, papAmmoMult } from './config.js';
 import { buildRealWorld } from './realworld.js';
-import { buildCircuitWorld } from './circuit.js';
+import { applyCircuitDaylight, buildCircuitWorld } from './circuit.js';
 import { installCircuitMode } from './circuitMode.js';
 import { Player } from './player.js';
 import { makeGrenadeModel } from './fpHands.js';
@@ -2128,6 +2128,7 @@ game.player = new Player(camera, scene, world, game);
 hud.setWeapon(game.player.curCfg.name, game.player.curCfg.caliber);
 installKeybinds(game, { hud }); // game.binds : touches modifiables (Options > Touches)
 gfx.attach(game, { world }); // ciel, torche, reflets d'ambiance, ombres de contact (graphics.js)
+if (IS_CIRCUIT) applyCircuitDaylight({ scene, world, hemi, moon, moonOffset: MOON_OFFSET, gfx, brightness: settings.brightness });
 installVehicles(game, { world, scene, hud, sfx });
 if (IS_CIRCUIT) {
   game.rides = () => [...game.vehicles];
@@ -3298,13 +3299,16 @@ const btnDay = document.getElementById('btnDayCycle');
 const DAY_LABELS = { auto: 'AUTO', night: 'TOUJOURS NUIT', day: 'TOUJOURS JOUR' };
 const syncDay = () => {
   if (!btnDay) return;
+  const fixedDay = !!world.isCircuitTest;
   const v = settings.dayCycle || 'auto';
-  btnDay.textContent = `CYCLE JOUR / NUIT : ${DAY_LABELS[v] || 'AUTO'}`;
-  btnDay.classList.toggle('is-on', v === 'day');
-  btnDay.classList.toggle('is-alt', v === 'auto');
-  btnDay.classList.toggle('is-off', v === 'night');
+  btnDay.textContent = fixedDay ? 'CYCLE JOUR / NUIT : JOUR FIXE' : `CYCLE JOUR / NUIT : ${DAY_LABELS[v] || 'AUTO'}`;
+  btnDay.disabled = fixedDay;
+  btnDay.title = fixedDay ? 'Le circuit utilise un éclairage diurne fixe.' : '';
+  btnDay.classList.toggle('is-on', fixedDay || v === 'day');
+  btnDay.classList.toggle('is-alt', !fixedDay && v === 'auto');
+  btnDay.classList.toggle('is-off', !fixedDay && v === 'night');
 };
-if (btnDay) btnDay.addEventListener('click', () => { settings.dayCycle = settings.dayCycle === 'auto' ? 'night' : settings.dayCycle === 'night' ? 'day' : 'auto'; syncDay(); game.saveSettings(); });
+if (btnDay) btnDay.addEventListener('click', () => { if (world.isCircuitTest) return; settings.dayCycle = settings.dayCycle === 'auto' ? 'night' : settings.dayCycle === 'night' ? 'day' : 'auto'; syncDay(); game.saveSettings(); });
 syncDay();
 const clockEl = document.getElementById('clock');
 let clockTxt = null;
