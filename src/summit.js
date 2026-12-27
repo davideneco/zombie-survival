@@ -19,18 +19,18 @@ const cl01 = (x) => Math.max(0, Math.min(1, x));
 
 // Réglages du ciel à trois instants : nuit (k = 0), aube dorée (k = 0,5), plein jour (k = 1)
 const SKY = {
-  bg: [0x070b12, 0x6a5058, 0x7cb0e0],
-  fog: [0x0b121c, 0xc88a68, 0xa2c0da],
-  density: [0.019, 0.0155, 0.010],
-  hemiSky: [0x586ea8, 0xc29072, 0x8cb8eb],
+  bg: [0x070b12, 0x6a5058, 0x8fa3b8],
+  fog: [0x0b121c, 0xc88a68, 0x9aa8b4],
+  density: [0.019, 0.0155, 0.013],
+  hemiSky: [0x586ea8, 0xc29072, 0x93a5b8],
   hemiGround: [0x181612, 0x382c22, 0x35302a],
-  hemi: [0.80, 0.72, 0.68],
+  hemi: [0.80, 0.72, 0.45],
   sun: [0x9fb4ff, 0xffa658, 0xffeed0],
-  sunI: [1.45, 2.35, 3.10],
+  sunI: [1.45, 2.35, 3.30],
   sunPos: [[25, 55, 15], [70, 22, 10], [46, 48, 20]],
-  domeTop: ['#04070d', '#242c58', '#2258ac'],
-  domeMid: ['#0c1522', '#b46860', '#649cdc'],
-  domeBot: ['#1b2535', '#f0a868', '#bad6ee'],
+  domeTop: ['#04070d', '#242c58', '#2e4a72'],
+  domeMid: ['#0c1522', '#b46860', '#7e97b0'],
+  domeBot: ['#1b2535', '#f0a868', '#b9c4cc'],
 };
 
 export function installSummit(game, { world, scene, hud, sfx, fx, hemi, moon, moonOffset, camera }) {
