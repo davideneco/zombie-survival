@@ -85,12 +85,12 @@ npm install
 npm run dev
 ```
 
-Open **http://localhost:5173** and click *Jouer* (Play). For the optimised build: `npm run build` then `npm start` (port 3000, or the `PORT` variable).
+Open **http://localhost:5173** and click *Jouer* (Play). For the optimised build: `npm run build` then `ALLOW_EPHEMERAL_ACCOUNTS=1 npm start` for a disposable local test (port 3000, or the `PORT` variable). Production requires `DATABASE_URL` so accounts cannot silently fall back to ephemeral JSON storage.
 
 ### Playing with others
 - One player **creates a room** and gets a **4-letter code**; the others enter it. The host simulates the zombies: if the host leaves, the game ends.
 - **Local network**: `npm run dev -- --host`, then `http://IP_ADDRESS:5173`; the firewall must allow the port.
-- **Online**: any Node.js host (built for [Render](https://render.com/): build `npm install && npm run build`, start `npm start`). Everyone must run the **same version**: reload the page after an update.
+- **Online**: any Node.js host (built for [Render](https://render.com/): build `npm install && npm run build`, start `npm start`). Set `DATABASE_URL` for persistent accounts and `TRUST_PROXY=1` only behind a trusted reverse proxy. Everyone must run the **same version**: reload the page after an update.
 
 ### Custom music (optional)
 Drop `theme.mp3` (or `.ogg`, `.m4a`, `.wav`) in `public/music/` to replace the synthesised rock track. The file is never pushed to GitHub (copyright); see [`public/music/LISEZMOI.txt`](public/music/LISEZMOI.txt).
@@ -116,9 +116,10 @@ Drop `theme.mp3` (or `.ogg`, `.m4a`, `.wav`) in `public/music/` to replace the s
 | `CLAUDE.md` / `AGENTS.md` | Instructions for Claude Code and collaboration rules |
 | `.claude/agents/` | Claude Code subagents: `explorer`, `game-designer`, `gameplay-coder`, `playtest-bug-hunter`, `gui-test-debugger` |
 | `.claude/skills/` | Claude Code skills: `play-test` (headless harness), `perf-check`, `map-scan`, `weapon-sheet`, `ship` |
-| branch `reference-docs` | Official docs of three.js r170, Vite, ws, Playwright and MDN (Web Audio, WebGL), pinned to the versions used |
+| branch `reference-docs` | Historical official docs (including Three.js r170); current runtime versions are defined in `package.json` |
+| `tests/` | Node regression tests for HTTP, WebSocket, account security and HTML escaping; GitHub Actions runs them in CI |
 
-To check a change: `npx vite build`, then play a game with `?debug` in the URL (`?debug&intro`, `?debug&gare` for the other starts). Performance: `tools/perf-probe.js` (see `.claude/skills/perf-check`).
+To check a change: `npm test`, `npx vite build`, then play a game with `?debug` in the URL (`?debug&intro`, `?debug&gare` for the other starts). Performance: `tools/perf-probe.js` (see `.claude/skills/perf-check`).
 
 ## Credits
 

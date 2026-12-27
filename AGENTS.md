@@ -28,7 +28,7 @@ All agents share the codebase, sound included (`src/audio.js`, `src/music.js`, `
 
 ## Technical memory (read before changing the engine or the city)
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): conventions, rendering pipeline, performance mechanisms and budgets, city/building/interior generation, progression systems, scaling limits.
-- Official docs pinned to the versions used: branch `reference-docs` (`git fetch origin reference-docs`, then `git show origin/reference-docs:three-r170/api/en/objects/InstancedMesh.html`). Prefer them to memory for three.js r170 APIs.
+- Historical official docs are on branch `reference-docs`; use the current Three.js r188 documentation for current APIs and `package.json` for runtime versions.
 - Performance budgets and how to measure: `.claude/skills/perf-check/SKILL.md` (`tools/perf-probe.js`).
 - **CPU & RAM discipline (mandatory for every future update)**:
   - Keep the FPS cap (`settings.maxFps`, default 60), idle/menu/pause/gunsmith 3D throttling (~15 FPS, no shadow re-renders), and `document.hidden` render pause intact — never run unbounded 144 Hz rendering in menus or background tabs.
@@ -51,5 +51,5 @@ All agents share the codebase, sound included (`src/audio.js`, `src/music.js`, `
 - Be honest about what was verified (build, headless run, screenshots) and what was not.
 - Balance values live in `src/config.js`. `docs/REFERENCE.md` and `docs/csv/` are generated (`node tools/make-docs.mjs`), never edited by hand.
 - No copyrighted music (`public/music/theme.*` is git-ignored). No screenshots, logs or `dist/` in commits.
-- Verification: `npx vite build`, `npm run audit -- --map <id>` (`tools/map-audit.mjs`), then the real game headless via `.claude/skills/play-test/harness.mjs`.
+- Verification: `npm test`, `npx vite build`, `npm run audit -- --map <id>` (`tools/map-audit.mjs`), then the real game headless via `.claude/skills/play-test/harness.mjs`.
 - Save tokens: grep before reading big files (`src/main.js`, `src/realworld.js`, `src/vehicles.js`, `src/config.js`), never read `public/data/*.json`, `package-lock.json` or generated docs, keep reports short.

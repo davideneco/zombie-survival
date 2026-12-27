@@ -2,6 +2,13 @@
 
 Chaque changement est poussé sur `main` (déploiement Render) avec un nouveau numéro de version et sa description ici.
 
+## v0.128.1 (2026-12-27)
+- **Sécurité multijoueur** : échappement des pseudos et armes dans le scoreboard, validation des messages WebSocket et blocage des événements réservés à l'hôte lorsqu'ils sont envoyés par un client.
+- **Comptes renforcés** : nouveaux mots de passe de 12 à 128 caractères, hachage scrypt asynchrone, limitation des tentatives, sessions de 7 jours et révocation des anciennes sessions après changement de mot de passe.
+- **Serveur durci** : refus des URL malformées et des chemins statiques hors de `dist`, erreurs sans fuite de détails, démarrage production refusé si la persistance des comptes n'est pas disponible. Les dépendances Vite et `ws` sont mises à jour vers leurs versions corrigées.
+- **Prévention** : 17 tests de régression et une CI GitHub Actions exécutant tests, audit npm et build.
+- Vérifié : `npm test` (**17/17**), `npm run build` (avertissement de taille sur le chunk `three-core`), `npm audit --audit-level=high` (**0 vulnérabilité**), audit Strasbourg (**0 fuite / 0 contournement / 0 erreur**, 286 appels, 958 021 triangles, 61 programmes de scène pour une cible de 60, 399,5 Mo), chargement headless solo en dev et production sans erreur. / Non vérifié : Neon et Render réels, GPU matériel, partie co-op complète à trois onglets (Chromium est instable dans ce sandbox).
+
 ## v0.128.0 (2026-12-26)
 - **Mode Noclip (vol libre)** : permet de traverser murs, plafonds et sols pour explorer librement la carte (réservé au solo et à l'hôte).
 - **Activation** : raccourci rapide **`F8`** en jeu ou bouton **`NOCLIP / VOL LIBRE (F8)`** dans le Menu Mods (**`F9`** → onglet `JOUEUR`), avec indicateur **`NOCLIP: ON/OFF`** dans l'en-tête.

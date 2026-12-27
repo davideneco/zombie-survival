@@ -1,9 +1,9 @@
 # Architecture — technical memory of the project
 
-Long-term reference for anyone (human or agent) changing the engine, the city generation or the performance. Facts below were read from the code at **v0.87.1** (2026-11-12), with `file:line` pointers; re-check a pointer before relying on it, lines move. Balance values are in `src/config.js`, generated tables in `docs/REFERENCE.md`. Official library docs, pinned to the versions used: branch `reference-docs` (see its README).
+Long-term reference for anyone (human or agent) changing the engine, the city generation or the performance. Historical measurements and `file:line` pointers were originally recorded at **v0.87.1** (2026-11-12); re-check them before relying on them, lines move. Current runtime versions are defined in `package.json`. Balance values are in `src/config.js`, generated tables in `docs/REFERENCE.md`. Historical library docs are on branch `reference-docs`; use the current Three.js r188 documentation for current APIs.
 
 ## 1. Stack and code conventions
-- Three.js **r170**, Vite **6**, `ws` **8.22** relay. ES modules, no framework, no bundler plugins. Entry `src/main.js` (top-level `await buildRealWorld`, `main.js:106`).
+- Three.js **r188**, Vite **6**, `ws` **8.22** relay. WebGL2 is the default renderer; optional WebGPU/TSL modules in `src/webgpu/` are lazy-loaded with `?renderer=webgpu`. ES modules, no framework, no bundler plugins. Entry `src/main.js` (top-level `await buildRealWorld`, `main.js:106`).
 - **Module pattern**: `installX(game, ctx)` attaches methods/state to the `game` object; `ctx` is the subset of `{ world, scene, hud, sfx, fx, camera, … }` it needs. About 20 installers, called in `main.js` (around lines 1710-1726 and 2240). New systems follow this pattern.
 - **Config**: every tunable in `src/config.js` (`CONFIG.x.y`), never a literal in logic (known exception: the round zombie count `(4 + 3r)` in `main.js` ~1051).
 - **Language**: game text French; code, new comments, docs, commits English (old code has French comments: keep them). Versions tagged in comments `(v0.NN.N)` where behaviour changed.
