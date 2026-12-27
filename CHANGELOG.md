@@ -2,6 +2,10 @@
 
 Chaque changement est poussé sur `main` (déploiement Render) avec un nouveau numéro de version et sa description ici.
 
+## v0.129.3 (2026-12-27)
+- Le disque du soleil et de la lune est maintenant plus petit et moins éblouissant, avec un halo doux qui ne sature plus l’écran.
+- Vérifié : build Vite, audit complet du circuit et captures en regard direct et périphérique / Non vérifié : appréciation visuelle prolongée dans tous les réglages de qualité.
+
 ## v0.129.2 (2026-12-27)
 - Le circuit Strasbourg Ring est maintenant éclairé en plein jour, avec un ciel plus dégagé, un brouillard plus léger et des lampes atténuées.
 - Le soleil et la lune ont un halo plus large et moins éblouissant ; les rayons s’estompent progressivement quand on tourne la caméra au lieu de disparaître brutalement.

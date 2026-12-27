@@ -92,17 +92,17 @@ const FRAG = /* glsl */`
     // Disque solaire doux de jour
     if (uDay > 0.05) {
       float sd = max(dot(d, sunDir), 0.0);
-      float sDisc = smoothstep(0.9992 - (1.0 - glare) * 0.0008, 0.9997, sd);
+      float sDisc = smoothstep(mix(0.9992, 0.99965, spread), mix(0.9997, 0.99990, spread), sd);
       float sGlow = pow(sd, mix(140.0, 48.0, spread)) * mix(0.55, 0.22, spread) + pow(sd, mix(20.0, 8.0, spread)) * mix(0.14, 0.08, spread);
-      col += vec3(1.0, 0.91, 0.74) * (sGlow + sDisc * mix(1.9, 1.1, spread)) * uDay * glare * (1.0 - 0.85 * dens);
+      col += vec3(1.0, 0.91, 0.74) * (sGlow + sDisc * mix(1.9, 0.8, spread)) * uDay * glare * (1.0 - 0.85 * dens);
     }
 
     // Lune : disque légèrement tacheté + halo (cachés par les nuages épais)
     if (uMoon > 0.0) {
-      float cr = cos(uMoonSize);
-      float disc = smoothstep(cr, cr + 0.00035 + (1.0 - glare) * 0.0010, md);
+      float cr = cos(uMoonSize * mix(1.0, 0.72, spread));
+      float disc = smoothstep(cr, cr + 0.00035 + spread * 0.00035, md);
       float maria = vnoise(d.xy * 90.0 + d.z * 40.0) * 0.5 + vnoise(d.zy * 210.0) * 0.25;
-      vec3 moonCol = vec3(0.96, 0.94, 0.86) * (mix(2.1, 1.25, spread) - mix(0.85, 0.45, spread) * maria) * glare;
+      vec3 moonCol = vec3(0.96, 0.94, 0.86) * (mix(2.1, 1.0, spread) - mix(0.85, 0.45, spread) * maria) * glare;
       float halo = pow(md, mix(680.0, 240.0, spread)) * mix(0.52, 0.20, spread) + pow(md, mix(60.0, 20.0, spread)) * mix(0.16, 0.07, spread) + pow(md, mix(9.0, 4.0, spread)) * mix(0.045, 0.025, spread);
       col += uMoon * glare * (halo * vec3(0.45, 0.62, 0.96) * (1.0 - 0.65 * dens));
       col = mix(col, moonCol, disc * uMoon * (1.0 - 0.92 * dens));
