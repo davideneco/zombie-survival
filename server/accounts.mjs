@@ -8,13 +8,17 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { neon } from '@neondatabase/serverless';
 
 const DATA_DIR = path.resolve(process.env.DATA_DIR || '.data');
 const DB_FILE = path.join(DATA_DIR, 'accounts.json');
 const SECRET_FILE = path.join(DATA_DIR, 'auth.secret');
 const MAX_BODY = 64 * 1024;
-const TOKEN_TTL_MS = 60 * 24 * 3600 * 1000; // 60 days
+const TOKEN_TTL_MS = 7 * 24 * 3600 * 1000;
+const MIN_PASSWORD_LENGTH = 12;
+const MAX_PASSWORD_LENGTH = 128;
+const scrypt = promisify(crypto.scrypt);
 
 const NEON_URL = (process.env.DATABASE_URL || process.env.NEON_DATABASE_URL || '').trim();
 let sql = null;
@@ -42,6 +46,36 @@ function activeStorage() {
   return useNeon() ? 'neon' : 'json';
 }
 
+const AUTH_RATE_LIMITS = {
+  register: { max: 5, windowMs: 15 * 60 * 1000 },
+  login: { max: 10, windowMs: 15 * 60 * 1000 },
+  password: { max: 5, windowMs: 15 * 60 * 1000 },
+};
+const authRateBuckets = new Map();
+
+function authRetryAfter(req, route) {
+  const limit = AUTH_RATE_LIMITS[route];
+  if (!limit) return 0;
+  const forwarded = process.env.TRUST_PROXY === '1' ? req.headers['x-forwarded-for'] : null;
+  const address = (typeof forwarded === 'string' ? forwarded.split(',')[0].trim() : '') || req.socket.remoteAddress || 'unknown';
+  const key = `${route}:${address}`;
+  const now = Date.now();
+  let bucket = authRateBuckets.get(key);
+  if (!bucket || now - bucket.startedAt >= limit.windowMs) {
+    bucket = { startedAt: now, count: 0 };
+    authRateBuckets.set(key, bucket);
+  }
+  bucket.count++;
+  if (authRateBuckets.size > 4096) {
+    for (const [bucketKey, value] of authRateBuckets) {
+      const config = AUTH_RATE_LIMITS[bucketKey.split(':')[0]];
+      if (!config || now - value.startedAt >= config.windowMs) authRateBuckets.delete(bucketKey);
+    }
+  }
+  if (bucket.count <= limit.max) return 0;
+  return Math.max(1, Math.ceil((bucket.startedAt + limit.windowMs - now) / 1000));
+}
+
 async function ensureNeonSchema() {
   if (!useNeon()) return false;
   if (!neonReadyPromise) {
@@ -52,6 +86,7 @@ async function ensureNeonSchema() {
           username TEXT NOT NULL,
           salt TEXT NOT NULL,
           hash TEXT NOT NULL,
+          token_version INTEGER NOT NULL DEFAULT 0,
           char_pref INTEGER NOT NULL DEFAULT 0,
           stats JSONB NOT NULL DEFAULT '{}'::jsonb,
           history JSONB NOT NULL DEFAULT '[]'::jsonb,
@@ -66,18 +101,26 @@ async function ensureNeonSchema() {
         ADD COLUMN IF NOT EXISTS profile JSONB NOT NULL DEFAULT '{}'::jsonb
       `;
       await sql`
+        ALTER TABLE zombie_accounts
+        ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0
+      `;
+      await sql`
         CREATE INDEX IF NOT EXISTS idx_zombie_accounts_xp
         ON zombie_accounts (((stats->>'xp')::bigint) DESC)
       `;
       return true;
     })().catch((err) => {
-      console.warn('[accounts] Neon schema init failed, falling back to JSON:', err.message);
+      console.warn('[accounts] Neon schema init failed:', err.message);
       neonFailed = true;
       neonReadyPromise = null;
       return false;
     });
   }
   return neonReadyPromise;
+}
+
+export async function ensurePersistentAccountStorage() {
+  return Boolean(NEON_URL) && (await ensureNeonSchema());
 }
 
 function ensureDir() {
@@ -139,6 +182,8 @@ function sanitizeUsername(raw) {
   return name;
 }
 
+const validPassword = (password) => typeof password === 'string' &&
+  password.length >= MIN_PASSWORD_LENGTH && password.length <= MAX_PASSWORD_LENGTH;
 const userKey = (name) => name.toLowerCase();
 
 function defaultStats() {
@@ -322,6 +367,7 @@ function rowToUser(row) {
     username: row.username,
     salt: row.salt,
     hash: row.hash,
+    tokenVersion: clampInt(row.token_version, 0, 1e9),
     charPref: clampInt(row.char_pref, 0, 16),
     stats: sanitizeStats(stats),
     history: sanitizeHistory(history),
@@ -335,7 +381,7 @@ async function getUser(key) {
   if (await ensureNeonSchema()) {
     try {
       const rows = await sql`
-        SELECT username, salt, hash, char_pref, stats, history, profile, created_at, updated_at
+        SELECT username, salt, hash, token_version, char_pref, stats, history, profile, created_at, updated_at
         FROM zombie_accounts
         WHERE key = ${key}
         LIMIT 1
@@ -352,16 +398,17 @@ async function getUser(key) {
 
 async function putUser(key, user) {
   const cleanProfile = sanitizeExtraProfile(user.profile);
-  const cleanUser = { ...user, profile: cleanProfile };
+  const cleanUser = { ...user, tokenVersion: clampInt(user.tokenVersion, 0, 1e9), profile: cleanProfile };
   if (await ensureNeonSchema()) {
     try {
       await sql`
-        INSERT INTO zombie_accounts (key, username, salt, hash, char_pref, stats, history, profile, created_at, updated_at)
+        INSERT INTO zombie_accounts (key, username, salt, hash, token_version, char_pref, stats, history, profile, created_at, updated_at)
         VALUES (
           ${key},
           ${cleanUser.username},
           ${cleanUser.salt},
           ${cleanUser.hash},
+          ${cleanUser.tokenVersion},
           ${clampInt(cleanUser.charPref, 0, 16)},
           ${JSON.stringify(sanitizeStats(cleanUser.stats))}::jsonb,
           ${JSON.stringify(sanitizeHistory(cleanUser.history))}::jsonb,
@@ -373,6 +420,7 @@ async function putUser(key, user) {
           username = EXCLUDED.username,
           salt = EXCLUDED.salt,
           hash = EXCLUDED.hash,
+          token_version = EXCLUDED.token_version,
           char_pref = EXCLUDED.char_pref,
           stats = EXCLUDED.stats,
           history = EXCLUDED.history,
@@ -450,20 +498,21 @@ async function getLeaderboard(limit = 15, sortKey = 'xp') {
     .slice(0, cap);
 }
 
-function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
-  const derived = crypto.scryptSync(password, salt, 32).toString('hex');
-  return { salt, hash: derived };
+async function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
+  const derived = await scrypt(password, salt, 32);
+  return { salt, hash: derived.toString('hex') };
 }
 
-function verifyPassword(password, salt, hash) {
-  const derived = crypto.scryptSync(password, salt, 32);
+async function verifyPassword(password, salt, hash) {
+  if (typeof salt !== 'string' || typeof hash !== 'string' || !/^[a-f0-9]{64}$/.test(hash)) return false;
+  const derived = await scrypt(password, salt, 32);
   const expected = Buffer.from(hash, 'hex');
   if (derived.length !== expected.length) return false;
   return crypto.timingSafeEqual(derived, expected);
 }
 
-function signToken(key) {
-  const payload = Buffer.from(JSON.stringify({ u: key, exp: Date.now() + TOKEN_TTL_MS })).toString('base64url');
+function signToken(key, tokenVersion = 0) {
+  const payload = Buffer.from(JSON.stringify({ u: key, v: tokenVersion, exp: Date.now() + TOKEN_TTL_MS })).toString('base64url');
   const sig = crypto.createHmac('sha256', AUTH_SECRET).update(payload).digest('base64url');
   return `${payload}.${sig}`;
 }
@@ -478,11 +527,19 @@ function verifyToken(token) {
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
   try {
     const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-    if (!data?.u || data.exp < Date.now()) return null;
-    return data.u;
+    if (typeof data?.u !== 'string' || !Number.isInteger(data.v) || data.v < 0 || !Number.isFinite(data.exp) || data.exp <= Date.now()) return null;
+    return { key: data.u, version: data.v };
   } catch {
     return null;
   }
+}
+
+async function authenticatedUser(req) {
+  const session = verifyToken(getBearer(req));
+  if (!session) return null;
+  const user = await getUser(session.key);
+  if (!user || clampInt(user.tokenVersion, 0, 1e9) !== session.version) return null;
+  return user;
 }
 
 function publicUser(u) {
@@ -515,12 +572,13 @@ function readJsonBody(req) {
   });
 }
 
-function sendJson(res, status, obj) {
+function sendJson(res, status, obj, headers = {}) {
   const body = JSON.stringify(obj);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(body),
     'Cache-Control': 'no-store',
+    ...headers,
   });
   res.end(body);
 }
@@ -536,6 +594,11 @@ export function handleAccountRequest(req, res) {
   if (!url.pathname.startsWith('/api/account/')) return false;
 
   const route = url.pathname.slice('/api/account/'.length);
+  const retryAfter = authRetryAfter(req, route);
+  if (retryAfter) {
+    sendJson(res, 429, { error: 'Trop de tentatives. Réessayez plus tard.' }, { 'Retry-After': String(retryAfter) });
+    return true;
+  }
 
   (async () => {
     try {
@@ -561,45 +624,47 @@ export function handleAccountRequest(req, res) {
         const username = sanitizeUsername(body.username);
         const password = String(body.password || '');
         if (!username) return sendJson(res, 400, { error: 'Pseudo invalide (3 à 16 caractères : lettres, chiffres, espaces, - ou _).' });
-        if (password.length < 4 || password.length > 64) return sendJson(res, 400, { error: 'Le mot de passe doit contenir au moins 4 caractères.' });
+        if (!validPassword(password)) return sendJson(res, 400, { error: 'Le mot de passe doit contenir entre 12 et 128 caractères.' });
         const key = userKey(username);
         if (await getUser(key)) return sendJson(res, 409, { error: 'Ce pseudo est déjà utilisé.' });
 
-        const { salt, hash } = hashPassword(password);
+        const { salt, hash } = await hashPassword(password);
         const merged = mergeProfile({ stats: defaultStats(), history: [], charPref: 0, profile: {} }, body.profile || {});
         const now = new Date().toISOString();
         const user = {
           username,
           salt,
           hash,
+          tokenVersion: 0,
           createdAt: now,
           updatedAt: now,
           ...merged,
         };
         await putUser(key, user);
-        return sendJson(res, 201, { token: signToken(key), user: publicUser(user), storage: activeStorage() });
+        return sendJson(res, 201, { token: signToken(key, user.tokenVersion), user: publicUser(user), storage: activeStorage() });
       }
 
       if (route === 'login' && req.method === 'POST') {
         const body = await readJsonBody(req);
         const username = sanitizeUsername(body.username);
         const password = String(body.password || '');
-        if (!username || !password) return sendJson(res, 400, { error: 'Veuillez renseigner un pseudo et un mot de passe.' });
+        if (!username || !password || password.length > MAX_PASSWORD_LENGTH) return sendJson(res, 400, { error: 'Veuillez renseigner un pseudo et un mot de passe.' });
         const key = userKey(username);
         let user = await getUser(key);
         if (!user) {
           // Hybrid recovery: if client holds a local mirror for this account (e.g. after ephemeral Render restart)
           if (body.restoreIfMissing && body.profile) {
-            const { salt, hash } = hashPassword(password);
+            if (!validPassword(password)) return sendJson(res, 400, { error: 'Le mot de passe doit contenir entre 12 et 128 caractères.' });
+            const { salt, hash } = await hashPassword(password);
             const merged = mergeProfile({ stats: defaultStats(), history: [], charPref: 0, profile: {} }, body.profile);
             const now = new Date().toISOString();
-            user = { username, salt, hash, createdAt: now, updatedAt: now, ...merged };
+            user = { username, salt, hash, tokenVersion: 0, createdAt: now, updatedAt: now, ...merged };
             await putUser(key, user);
-            return sendJson(res, 200, { token: signToken(key), user: publicUser(user), restored: true, storage: activeStorage() });
+            return sendJson(res, 200, { token: signToken(key, user.tokenVersion), user: publicUser(user), restored: true, storage: activeStorage() });
           }
           return sendJson(res, 401, { error: 'Compte introuvable ou mot de passe incorrect.' });
         }
-        if (!verifyPassword(password, user.salt, user.hash)) {
+        if (!(await verifyPassword(password, user.salt, user.hash))) {
           return sendJson(res, 401, { error: 'Compte introuvable ou mot de passe incorrect.' });
         }
         // Merge any newer offline/local progress if provided
@@ -612,19 +677,17 @@ export function handleAccountRequest(req, res) {
           user.updatedAt = new Date().toISOString();
           await putUser(key, user);
         }
-        return sendJson(res, 200, { token: signToken(key), user: publicUser(user), storage: activeStorage() });
+        return sendJson(res, 200, { token: signToken(key, clampInt(user.tokenVersion, 0, 1e9)), user: publicUser(user), storage: activeStorage() });
       }
 
       if (route === 'me' && req.method === 'GET') {
-        const key = verifyToken(getBearer(req));
-        const user = key ? await getUser(key) : null;
+        const user = await authenticatedUser(req);
         if (!user) return sendJson(res, 401, { error: 'Session expirée.' });
         return sendJson(res, 200, { user: publicUser(user), storage: activeStorage() });
       }
 
       if (route === 'sync' && req.method === 'POST') {
-        const key = verifyToken(getBearer(req));
-        const user = key ? await getUser(key) : null;
+        const user = await authenticatedUser(req);
         if (!user) return sendJson(res, 401, { error: 'Session expirée.' });
         const body = await readJsonBody(req);
         const merged = mergeProfile(user, body);
@@ -633,34 +696,34 @@ export function handleAccountRequest(req, res) {
         user.charPref = merged.charPref;
         user.profile = merged.profile;
         user.updatedAt = new Date().toISOString();
-        await putUser(key, user);
+        await putUser(userKey(user.username), user);
         return sendJson(res, 200, { user: publicUser(user), storage: activeStorage() });
       }
 
       if (route === 'password' && req.method === 'POST') {
-        const key = verifyToken(getBearer(req));
-        const user = key ? await getUser(key) : null;
+        const user = await authenticatedUser(req);
         if (!user) return sendJson(res, 401, { error: 'Session expirée.' });
         const body = await readJsonBody(req);
         const current = String(body.currentPassword || '');
         const nextPw = String(body.newPassword || '');
-        if (!verifyPassword(current, user.salt, user.hash)) {
+        if (!(await verifyPassword(current, user.salt, user.hash))) {
           return sendJson(res, 403, { error: 'Mot de passe actuel incorrect.' });
         }
-        if (nextPw.length < 4 || nextPw.length > 64) {
-          return sendJson(res, 400, { error: 'Le nouveau mot de passe doit contenir au moins 4 caractères.' });
+        if (!validPassword(nextPw)) {
+          return sendJson(res, 400, { error: 'Le nouveau mot de passe doit contenir entre 12 et 128 caractères.' });
         }
-        const { salt, hash } = hashPassword(nextPw);
+        const { salt, hash } = await hashPassword(nextPw);
         user.salt = salt;
         user.hash = hash;
+        user.tokenVersion = clampInt(user.tokenVersion, 0, 1e9 - 1) + 1;
         user.updatedAt = new Date().toISOString();
-        await putUser(key, user);
-        return sendJson(res, 200, { ok: true, token: signToken(key), storage: activeStorage() });
+        await putUser(userKey(user.username), user);
+        return sendJson(res, 200, { ok: true, token: signToken(userKey(user.username), user.tokenVersion), storage: activeStorage() });
       }
 
       return sendJson(res, 404, { error: 'Endpoint inconnu.' });
-    } catch (err) {
-      return sendJson(res, 400, { error: err.message || 'Requête invalide.' });
+    } catch {
+      return sendJson(res, 400, { error: 'Requête invalide.' });
     }
   })();
 

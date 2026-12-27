@@ -28,7 +28,7 @@ let server = null, url = process.argv[2];
 if (!url) {
   if (!fs.existsSync(path.join(ROOT, 'dist/index.html'))) { console.error('No url given and dist/ is missing: run `npx vite build` or pass the dev-server url.'); process.exit(2); }
   const port = await freePort();
-  server = spawn('node', ['server/prod.mjs'], { cwd: ROOT, env: { ...process.env, PORT: String(port), HOST: '127.0.0.1' }, stdio: 'ignore' });
+  server = spawn('node', ['server/prod.mjs'], { cwd: ROOT, env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', ALLOW_EPHEMERAL_ACCOUNTS: '1' }, stdio: 'ignore' });
   url = `http://127.0.0.1:${port}/`;
   for (let i = 0; i < 40; i++) { try { await fetch(url); break; } catch { await sleep(250); } }
 }
