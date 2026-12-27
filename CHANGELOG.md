@@ -2,6 +2,10 @@
 
 Chaque changement est poussé sur `main` (déploiement Render) avec un nouveau numéro de version et sa description ici.
 
+## v0.129.1 (2026-12-27)
+- Le message « Circuit d’essai libre — choisissez un véhicule avec E » ne s’affiche plus en permanence : les invites apparaissent uniquement près d’un véhicule, d’une borne ou en conduite.
+- Vérifié : build Vite, audit complet du circuit et tests headless loin des véhicules, près d’une voiture et en conduite / Non vérifié : contrôle manuel prolongé sur navigateur graphique.
+
 ## v0.129.0 (2026-12-27)
 - Ajout de Strasbourg Ring, un circuit d’essai en libre circulation avec paddock, piste, skidpad, vibreurs et 17 véhicules.
 - Conduite solo ou multijoueur avec la physique actuelle, réparation et plein gratuits, et retour automatique des épaves.

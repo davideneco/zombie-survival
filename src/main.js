@@ -1789,7 +1789,6 @@ const game = {
       const np = this.nearPump(), nv = this.nearVehicle();
       if (np) promptText = this.pumpPrompt(np);
       else if (nv) promptText = this.vehiclePrompt(nv);
-      else promptText = 'Circuit d’essai libre — choisissez un véhicule avec E';
     }
     hud.prompt(promptText);
     this.onCircuitTick?.(dt);
