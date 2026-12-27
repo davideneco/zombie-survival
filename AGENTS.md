@@ -17,6 +17,10 @@ Subagents: `.claude/agents/` — Skills: `.claude/skills/`.
 ## Who owns what
 All agents share the codebase, sound included (`src/audio.js`, `src/music.js`, `public/music/`, `public/sfx/`, `docs/AUDIO.md`, `tools/audio-*`). If several agents work at the same time, keep each to its own files and ship small and often.
 
+## Shared AI issue log (mandatory)
+- Always read [`docs/AI_ISSUES.md`](docs/AI_ISSUES.md) before starting a task and before committing.
+- Append each newly discovered issue with the agent name, severity, location, evidence, and status; update its status instead of deleting history.
+
 ## Git workflow (the user wants every change on `main` with a version and a description)
 1. Work on **your own branch** (a session branch `claude/...` created from `origin/main`). Never commit on `main`, never force-push `main`.
 2. Ship with the one command (it rebases on `main`, takes the next free version, writes the CHANGELOG entry, builds, pushes branch and `main`):
