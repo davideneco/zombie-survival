@@ -27,6 +27,7 @@ const mapId = argVal('--map', 'strasbourg');
 const baseUrl = argVal('--url', 'http://localhost:5173/');
 const outDir = path.resolve(argVal('--out', `/tmp/map-audit-${mapId}`));
 const takeShots = hasFlag('--shots');
+const chromePath = process.env.CHROME || ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable'].find((p) => fs.existsSync(p)) || '';
 
 fs.mkdirSync(outDir, { recursive: true });
 
@@ -38,6 +39,7 @@ BASE_URL = ${JSON.stringify(baseUrl)}
 MAP_ID = ${JSON.stringify(mapId)}
 OUT_DIR = ${JSON.stringify(outDir)}
 TAKE_SHOTS = ${takeShots ? 'True' : 'False'}
+CHROME = ${JSON.stringify(chromePath)}
 
 AUDIT_JS = r"""async () => {
   const w = game.world;
@@ -60,6 +62,37 @@ AUDIT_JS = r"""async () => {
     const perfPrograms = allPrograms.length;
     const perfScenePrograms = perfPrograms - pmremPrograms;
   const perfHeapMB = performance.memory ? +(performance.memory.usedJSHeapSize / 1048576).toFixed(1) : null;
+
+  // Free-roam vehicle maps have no doors, zombie navigation or survival machines.
+  // Audit their spawn clearance, track width, update loop and zombie-free invariant instead.
+  if (w.isCircuitTest) {
+    const blockedVehicleSpawns = (w.vehicleSpawns || []).map((s, i) => ({ i, type: s.type, x: s.x, z: s.z, blocked: nav.isBlockedAt(s.x, s.z) })).filter((s) => s.blocked);
+    const startBlocked = nav.isBlockedAt(w.startPos.x, w.startPos.z);
+    const t = [];
+    for (let i = 0; i < 200; i++) { const a = performance.now(); game.update(1 / 60); t.push(performance.now() - a); }
+    t.sort((a, b) => a - b);
+    return {
+      mapName: w.mapName,
+      doorsCount: 0,
+      zonesCount: w.zoneNames.length,
+      interiorsCount: 0,
+      keyBuildingsCount: 0,
+      significantLeaks: [], bypasses: [], unreachableZones: [], unreachableMachines: [], hollowLeaks: [], stairChecks: [],
+      circuit: {
+        freeRoam: w.isFreeRoam === true,
+        noZombies: w.noZombies === true,
+        vehicleSpawns: (w.vehicleSpawns || []).length,
+        blockedVehicleSpawns,
+        startBlocked,
+        trackWidth: w.trackWidth,
+        zombiesAfterSimulation: game.zombies.length,
+      },
+      perf: {
+        calls: perfCalls, triangles: perfTriangles, programs: perfPrograms, scenePrograms: perfScenePrograms,
+        pmremPrograms, heapMB: perfHeapMB, updateMedianMs: +t[100].toFixed(2),
+      },
+    };
+  }
 
   // Ensure all doors start CLOSED for leak/bypass testing
   w.resetDoors();
@@ -254,7 +287,7 @@ AUDIT_JS = r"""async () => {
 
 with sync_playwright() as p:
     browser = p.chromium.launch(
-        executable_path="/usr/bin/google-chrome",
+        executable_path=CHROME or None,
         args=["--headless=new", "--use-gl=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--no-sandbox", "--js-flags=--expose-gc"],
     )
     page = browser.new_page(viewport={"width": 640, "height": 360})
@@ -271,17 +304,86 @@ with sync_playwright() as p:
     res = page.evaluate(AUDIT_JS)
     res["errors"] = errors
 
+    if TAKE_SHOTS:
+        page.screenshot(path=f"{OUT_DIR}/map.png")
+        if MAP_ID == "circuit":
+            page.evaluate("() => { const v = game.vehicles.find(q => q.type === 'voiture'); if (v) { game.player.pos.set(v.pos.x + 1.5, 0, v.pos.z); game.tryMount(v, 0); } }")
+            page.wait_for_timeout(600)
+            page.screenshot(path=f"{OUT_DIR}/circuit_track.png")
+
     with open(f"{OUT_DIR}/audit.json", "w") as f:
         json.dump(res, f, indent=2, ensure_ascii=False)
     print(json.dumps(res, indent=2, ensure_ascii=False))
 
     browser.close()
-    bad = bool(errors or res["significantLeaks"] or res["bypasses"] or res["unreachableZones"] or res["unreachableMachines"] or res["hollowLeaks"] or res["perf"]["calls"] > 300 or res["perf"]["triangles"] > 1500000 or (res["perf"].get("scenePrograms", res["perf"]["programs"]) or 0) > 62)
+    circuit = res.get("circuit", {})
+    circuit_bad = bool(circuit) and (
+        not circuit.get("freeRoam") or not circuit.get("noZombies")
+        or circuit.get("vehicleSpawns", 0) <= 0 or bool(circuit.get("blockedVehicleSpawns"))
+        or bool(circuit.get("startBlocked")) or (circuit.get("trackWidth") or 0) < 8
+        or circuit.get("zombiesAfterSimulation") != 0
+    )
+    bad = bool(errors or circuit_bad or res["significantLeaks"] or res["bypasses"] or res["unreachableZones"] or res["unreachableMachines"] or res["hollowLeaks"] or res["perf"]["calls"] > 300 or res["perf"]["triangles"] > 1500000 or (res["perf"].get("scenePrograms", res["perf"]["programs"]) or 0) > 62)
     sys.exit(1 if bad else 0)
 `;
 
-const tmpPy = path.join(outDir, '_audit.py');
-fs.writeFileSync(tmpPy, pyScript);
-const r = spawnSync('python3', ['-u', tmpPy], { stdio: 'inherit', encoding: 'utf8' });
-try { fs.unlinkSync(tmpPy); } catch {}
+const pythonPlaywright = spawnSync('python3', ['-c', 'import playwright'], { stdio: 'ignore' });
+if (pythonPlaywright.status === 0) {
+  const tmpPy = path.join(outDir, '_audit.py');
+  fs.writeFileSync(tmpPy, pyScript);
+  const r = spawnSync('python3', ['-u', tmpPy], { stdio: 'inherit', encoding: 'utf8' });
+  try { fs.unlinkSync(tmpPy); } catch {}
+  process.exit(r.status ?? 1);
+}
+
+// Node fallback for development machines without the Python Playwright package.
+const auditJs = pyScript.match(/AUDIT_JS = r"""([\s\S]*?)"""/)?.[1];
+if (!auditJs) throw new Error('map-audit: unable to extract AUDIT_JS');
+const nodeScript = `
+import { chromium } from ${JSON.stringify(path.resolve('node_modules/playwright/index.mjs'))};
+import fs from 'node:fs';
+const BASE_URL = ${JSON.stringify(baseUrl)};
+const MAP_ID = ${JSON.stringify(mapId)};
+const OUT_DIR = ${JSON.stringify(outDir)};
+const TAKE_SHOTS = ${takeShots};
+const CHROME = ${JSON.stringify(chromePath)};
+const AUDIT_JS = ${JSON.stringify(auditJs)};
+const browser = await chromium.launch({ executablePath: CHROME || undefined, args: ['--headless=new', '--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--no-sandbox', '--js-flags=--expose-gc'] });
+const page = await browser.newPage({ viewport: { width: 640, height: 360 } });
+const errors = [];
+page.on('pageerror', (e) => errors.push('PAGEERROR: ' + e.message));
+page.on('console', (m) => { if (m.type() === 'error' && !m.text().includes('theme.') && !m.text().includes('404')) errors.push('CONSOLE: ' + m.text()); });
+const sep = BASE_URL.includes('?') ? '&' : '?';
+await page.goto(BASE_URL + sep + 'map=' + MAP_ID + '&debug', { waitUntil: 'domcontentloaded', timeout: 60000 });
+await page.waitForFunction(() => window.game && window.game.started, null, { timeout: 150000 });
+await page.waitForTimeout(600);
+const res = await page.evaluate(eval('(' + AUDIT_JS + ')'));
+res.errors = errors;
+if (TAKE_SHOTS) {
+  await page.screenshot({ path: OUT_DIR + '/map.png' });
+  if (MAP_ID === 'circuit') {
+    await page.evaluate(() => { const v = game.vehicles.find((q) => q.type === 'voiture'); if (v) { game.player.pos.set(v.pos.x + 1.5, 0, v.pos.z); game.tryMount(v, 0); } });
+    await page.waitForTimeout(600);
+    await page.screenshot({ path: OUT_DIR + '/circuit_track.png' });
+  }
+}
+fs.writeFileSync(OUT_DIR + '/audit.json', JSON.stringify(res, null, 2));
+console.log(JSON.stringify(res, null, 2));
+await browser.close();
+const circuit = res.circuit || {};
+const circuitBad = Boolean(circuit.freeRoam !== undefined) && (
+  !circuit.freeRoam || !circuit.noZombies || circuit.vehicleSpawns <= 0
+  || (circuit.blockedVehicleSpawns || []).length > 0 || circuit.startBlocked
+  || (circuit.trackWidth || 0) < 8 || circuit.zombiesAfterSimulation !== 0
+);
+const bad = Boolean(errors.length || circuitBad || res.significantLeaks.length || res.bypasses.length
+  || res.unreachableZones.length || res.unreachableMachines.length || res.hollowLeaks.length
+  || res.perf.calls > 300 || res.perf.triangles > 1500000
+  || (res.perf.scenePrograms ?? res.perf.programs ?? 0) > 62);
+process.exitCode = bad ? 1 : 0;
+`;
+const tmpNode = path.join(outDir, '_audit.mjs');
+fs.writeFileSync(tmpNode, nodeScript);
+const r = spawnSync(process.execPath, [tmpNode], { stdio: 'inherit', encoding: 'utf8' });
+try { fs.unlinkSync(tmpNode); } catch {}
 process.exit(r.status ?? 1);

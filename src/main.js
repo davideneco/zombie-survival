@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { warmUpload } from './gpuOnly.js';
 import { shareProgramFlags } from './programShare.js';
-import { CONFIG, papAmmoMult } from './config.js';
+import { CONFIG, MAPS, papAmmoMult } from './config.js';
 import { buildRealWorld } from './realworld.js';
+import { buildCircuitWorld } from './circuit.js';
+import { installCircuitMode } from './circuitMode.js';
 import { Player } from './player.js';
 import { makeGrenadeModel } from './fpHands.js';
 import { Zombie, zombieTextures, preloadZombieModel } from './zombie.js';
@@ -124,8 +126,9 @@ window.addEventListener('resize', () => {
 fx.init(scene);
 const hud = new Hud();
 const sfx = new Sfx();
-const world = await buildRealWorld(scene, renderer);
-installShadowProxies(renderer, () => world.localArea);
+const IS_CIRCUIT = CONFIG.map === 'circuit';
+const world = IS_CIRCUIT ? await buildCircuitWorld(scene, renderer) : await buildRealWorld(scene, renderer);
+if (!IS_CIRCUIT) installShadowProxies(renderer, () => world.localArea);
 detailCull.camera = camera; // (detailCull.js) frustum test of the merged city tiles
 
 let nextPuId = 1;
@@ -1319,6 +1322,7 @@ const game = {
 
   // ---------------------------------------------------------- Manches
   startRound() {
+    if (world.isCircuitTest) return;
     this.round++;
     this.barrels?.reset(); // the explosive barrels come back
     const r = this.round;
@@ -1345,6 +1349,7 @@ const game = {
 
   // Maître Tanneur (CONFIG.tanner) : aux manches fromRound, fromRound + every… si l'une de ses zones est ouverte (hôte ou solo)
   maybeSpawnTanner() {
+    if (world.isCircuitTest) return false;
     const T = CONFIG.tanner, r = this.round;
     if (!T || r < T.fromRound || (r - T.fromRound) % T.every !== 0 || this.finale || this.zombies.some((z) => z.mini && !z.dead)) return false;
     const open = T.zones.map((n) => world.zoneNames.indexOf(n)).filter((i) => i >= 0 && world.isZoneOpen(i));
@@ -1446,6 +1451,7 @@ const game = {
   },
 
   spawnZombie(extra = false) {
+    if (world.isCircuitTest) return null;
     const spawn = this.pickSpawn();
     const Zc = CONFIG.zombie;
     // chevalier de fer : dans la zone de l'Homme de Fer, à partir de la manche fromRound, `chance` de chance, maxAlive en vie
@@ -1546,9 +1552,9 @@ const game = {
     this.powerups = [];
     for (const g of this.grenadesLive) scene.remove(g.mesh);
     this.grenadesLive = [];
-    this.resetShells();
-    this.resetBoxRoll();
-    this.resetPap();
+    this.resetShells?.();
+    this.resetBoxRoll?.();
+    this.resetPap?.();
     if (resetStats) this.resetBox();
     if (resetStats) {
       this.finale = null; this.finaleDone = false; this.eternal = false; this.blessed = false; this.freeDoors = false; this.dawnOn = false; this.heliOn = false;
@@ -1577,10 +1583,10 @@ const game = {
       this.statRevives = 0;
       if (this.player) this.player.statDowns = 0;
       this.round = 0;
-      if (this.started) this.account?.beginSession();
+      if (this.started && !world.isCircuitTest) this.account?.beginSession();
     }
     hud.setRound(this.round);
-    this.intermission = (this.isHost || !this.isMultiplayer) ? 2 : 0;
+    this.intermission = (!world.isCircuitTest && (this.isHost || !this.isMultiplayer)) ? 2 : 0;
     this.toSpawn = 0;
     this.buffs.instaKill = 0;
     this.buffs.doublePoints = 0;
@@ -1594,13 +1600,15 @@ const game = {
     this.resetVehicles?.();
     this.resetTransfer?.();
     this.introReset?.(); // train intro (v0.81.0) : starts when the start spot is the intro's, otherwise the train is parked
+    this.onCircuitReset?.();
   },
 
   pickRandomSpawn() {
     if (this.startArea === 'gare' && world.gare) { this.activeSpawn = world.gare.start; return this.activeSpawn; } // départ « Gare Centrale » (menu)
     if (this.startArea === 'intro' && this.introSpawn) { this.activeSpawn = this.introSpawn; return this.activeSpawn; } // départ « Train » (v0.81.0, intro.js)
-    if (!CONFIG.spawnPoints?.length) return null;
-    const sp = CONFIG.spawnPoints[Math.floor(Math.random() * CONFIG.spawnPoints.length)];
+    const pool = world.isCircuitTest ? world.spawnPoints : CONFIG.spawnPoints;
+    if (!pool?.length) return null;
+    const sp = pool[Math.floor(Math.random() * pool.length)];
     this.activeSpawn = sp;
     return sp;
   },
@@ -1663,7 +1671,7 @@ const game = {
   },
 
   gameOver() {
-    if (this.over) return;
+    if (world.isCircuitTest || this.over) return;
     this.over = true;
     this.player.releaseInputs();
     this.ui?.closeOverlays();
@@ -1702,6 +1710,7 @@ const game = {
     this.over = false;
     this.activeSpawn = null;
     this.netPing = null;
+    this.syncCircuitButtons?.();
     this.ui?.closeOverlays();
     this.ui?.showBanner(false);
     this.player.releaseInputs();
@@ -1717,14 +1726,77 @@ const game = {
     hud.el.btnStartGame?.classList.add('hidden');
     this.reset(true);
     hud.showMenu(
-      noticeTitle || 'ZOMBIE SURVIVAL',
-      noticeText || `${world.mapName}<br>Survivez seul ou en coopération.`
+      noticeTitle || (world.isCircuitTest ? 'STRASBOURG RING' : 'ZOMBIE SURVIVAL'),
+      noticeText || (world.isCircuitTest ? `${world.mapName}<br>Circuit d’essai en libre circulation, sans zombies.` : `${world.mapName}<br>Survivez seul ou en coopération.`)
     );
     if (noticeTitle) hud.showPanel('menuPanel');
   },
 
   // ----------------------------------------------------- Boucle de jeu
+  updateCircuit(dt) {
+    this.time += dt;
+    const p = this.player;
+    this.player.active = this.playing;
+    this.updateVehicles(dt);
+    p.update(dt, this.time);
+    world.setLocalArea?.(world.areaOf(p.pos.x, p.pos.z));
+    world.update?.(p.pos.x, p.pos.z, dt, p.pos.y);
+    RemotePlayer.tick(dt);
+    for (const tm of this.remotes.values()) tm.update(dt, this.view);
+    fx.update(dt);
+    for (let i = this.effects.length - 1; i >= 0; i--) {
+      const e = this.effects[i];
+      e.life -= dt;
+      if (e.shrink) e.obj.scale.setScalar(Math.max(0.01, e.life / e.max));
+      if (e.life <= 0) {
+        scene.remove(e.obj);
+        e.obj.geometry.dispose();
+        if (!e.sharedMat) e.obj.material.dispose();
+        this.effects.splice(i, 1);
+      }
+    }
+    moon.target.position.set(Math.round(p.pos.x), 0, Math.round(p.pos.z));
+    moon.position.copy(moon.target.position).add(MOON_OFFSET);
+
+    // Vehicle state is synchronized by installVehicles; only the player/ping share this branch.
+    if (this.isMultiplayer && this.net?.connected) {
+      this.netTimer -= dt;
+      if (this.netTimer <= 0) { this.netTimer = 0.05; this.sendPlayerState(); }
+      this.pingTimer = (this.pingTimer || 0) - dt;
+      if (this.pingTimer <= 0) {
+        this.pingTimer = 2;
+        if (this.net.isHost) this.netPing = 0;
+        else this.net.send({ t: 'ping', t0: performance.now() }, this.net.id);
+      }
+    }
+
+    hud.drawRadar(p, [], [], [...this.remotes.values()]);
+    hud.drawMap(world, p, [...this.remotes.values()], this.isMultiplayer ? slotColor(this.mySlot) : '#66ff99');
+    if (world.zoneOf) hud.setZone(world.zoneNames[world.zoneOf(p.pos.x, p.pos.z, p.pos.y)]);
+    hud.setVehicle(p.vehicle ? p.vehicle.v.hudInfo() : null);
+    if (this.isMultiplayer) {
+      const teamList = [{ name: this.playerName, points: 0, health: p.health, dead: false, color: slotColor(this.mySlot) }];
+      for (const r of this.remotes.values()) teamList.push({ name: r.name, points: 0, health: r.health, dead: false, color: r.color });
+      hud.setTeammates(teamList);
+    }
+    let promptText = null;
+    if (p.vehicle) {
+      const B = game.binds, kE = B.tag('interact');
+      promptText = p.vehicle.seat === 0
+        ? `${B.moveLabel()} : conduire · ${B.tag('jump')} : frein · ${B.tag('vehicleView')} : vue · ${kE} : descendre`
+        : `${kE} : descendre`;
+    } else {
+      const np = this.nearPump(), nv = this.nearVehicle();
+      if (np) promptText = this.pumpPrompt(np);
+      else if (nv) promptText = this.vehiclePrompt(nv);
+      else promptText = 'Circuit d’essai libre — choisissez un véhicule avec E';
+    }
+    hud.prompt(promptText);
+    this.onCircuitTick?.(dt);
+  },
+
   update(dt) {
+    if (world.isCircuitTest) { this.updateCircuit(dt); return; }
     this.time += dt;
     const p = this.player;
 
@@ -2056,29 +2128,36 @@ game.gfx = gfx;
 game.player = new Player(camera, scene, world, game);
 hud.setWeapon(game.player.curCfg.name, game.player.curCfg.caliber);
 installKeybinds(game, { hud }); // game.binds : touches modifiables (Options > Touches)
-installMachineFx(game, { world, hud, sfx, fx });
-installPerkFx(game, { scene, fx, hud, sfx }); // neuf atouts supplémentaires (perkFx.js)
-installSummit(game, { world, scene, hud, sfx, fx, hemi, moon, moonOffset: MOON_OFFSET, camera }); // Acte V : faisceau, Fanal, ciel de l'Aube, vue orbitale
-installFinale(game, { world, scene, hud, sfx, fx });
 gfx.attach(game, { world }); // ciel, torche, reflets d'ambiance, ombres de contact (graphics.js)
-if (webgpuMod) gfx.webgpu = webgpuMod.initWebGPUScene({ renderer, scene, camera, world });
 installVehicles(game, { world, scene, hud, sfx });
-installTram(game, { world, scene, hud, sfx });
-installTramWalk(game, { world, hud, sfx }); // intérieur praticable de la rame (v0.40.0)
-installTrain(game, { world, hud }); // regional train parked at quai 1 of the station (v0.80.0) : walk frame, zombies boarding
-installIntro(game, { world, hud, sfx }); // train intro (v0.81.0) : the ride into the station, then round 1
-installAmbience(game, { world, sfx }); // city / station background sound by area and night (ambience.js)
-installRideZombies(game, { world, scene, sfx }); // zombies of the train ride (v0.82.0) : trackside, breaches at the windows, the gangway
-RemotePlayer.rideOf = (id) => game.rideById(id); // coéquipiers debout dans une rame : leur position est dans le repère de la rame
-installLauncher(game, { world, scene, fx });
-installModMenu(game, { world, hud, sfx });
-installGunsmith(game, { hud, sfx });
+if (IS_CIRCUIT) {
+  game.rides = () => [...game.vehicles];
+  game.rideById = (id) => game.vehicles[id];
+}
+installCircuitMode(game, { world, hud });
 installUnstick(game, { world, hud, sfx });
-installBarricades(game, { scene, world, hud, sfx }); // window barricades of the key buildings (barricades.js)
-installBarrels(game, { scene, world, sfx }); // explosive barrels next to them (barrels.js)
-installTransfer(game, { world, hud, sfx, scene }); // tram Gare Centrale <-> Homme de Fer (v0.79.0)
-installBridge(game, { world, hud, sfx }); // gate + bridge to the Krutenau district (district/bridge.js)
-installTiles(game, { world, scene, camera }); // world tiles outside the island core, streamed around the local camera (step B, tiles.js)
+if (!IS_CIRCUIT) {
+  installMachineFx(game, { world, hud, sfx, fx });
+  installPerkFx(game, { scene, fx, hud, sfx }); // neuf atouts supplémentaires (perkFx.js)
+  installSummit(game, { world, scene, hud, sfx, fx, hemi, moon, moonOffset: MOON_OFFSET, camera }); // Acte V : faisceau, Fanal, ciel de l'Aube, vue orbitale
+  installFinale(game, { world, scene, hud, sfx, fx });
+  if (webgpuMod) gfx.webgpu = webgpuMod.initWebGPUScene({ renderer, scene, camera, world });
+  installTram(game, { world, scene, hud, sfx });
+  installTramWalk(game, { world, hud, sfx }); // intérieur praticable de la rame (v0.40.0)
+  installTrain(game, { world, hud }); // regional train parked at quai 1 of the station (v0.80.0) : walk frame, zombies boarding
+  installIntro(game, { world, hud, sfx }); // train intro (v0.81.0) : the ride into the station, then round 1
+  installAmbience(game, { world, sfx }); // city / station background sound by area and night (ambience.js)
+  installRideZombies(game, { world, scene, sfx }); // zombies of the train ride (v0.82.0) : trackside, breaches at the windows, the gangway
+  installLauncher(game, { world, scene, fx });
+  installModMenu(game, { world, hud, sfx });
+  installGunsmith(game, { hud, sfx });
+  installBarricades(game, { scene, world, hud, sfx }); // window barricades of the key buildings (barricades.js)
+  installBarrels(game, { scene, world, sfx }); // explosive barrels next to them (barrels.js)
+  installTransfer(game, { world, hud, sfx, scene }); // tram Gare Centrale <-> Homme de Fer (v0.79.0)
+  installBridge(game, { world, hud, sfx }); // gate + bridge to the Krutenau district (district/bridge.js)
+  installTiles(game, { world, scene, camera }); // world tiles outside the island core, streamed around the local camera (step B, tiles.js)
+}
+RemotePlayer.rideOf = (id) => game.rideById?.(id) || game.vehicles?.[id]; // coéquipiers debout dans une rame : leur position est dans le repère de la rame
 const START_LABELS = {
   intro: 'TGV inOui 9572 — arrivée en gare (intro)',
   gare: 'Gare Centrale (quai 1)',
@@ -2240,7 +2319,7 @@ game.refreshCharacters = () => {
   syncSpawnUi();
 }
 game.initVehicles();
-game.initTrams();
+if (!IS_CIRCUIT) game.initTrams();
 game.player.setCharacter(charOf(game.charPref));
 
 // Choix du personnage (menu) : cartes avec portrait, stats et déblocage par niveau XP
@@ -2533,6 +2612,7 @@ function setupNetworkHandlers(net) {
 
   // Zombies (spécifique client)
   net.onHost('z_spawn', (m) => {
+    if (world.isCircuitTest) return;
     let spawn;
     if (m.st === 'window' && world.windowSpawns && m.wi >= 0) {
       spawn = world.windowSpawns[m.wi];
@@ -2567,6 +2647,7 @@ function setupNetworkHandlers(net) {
   });
 
   net.onHost('z_tick', (m) => {
+    if (world.isCircuitTest) return;
     const map = new Map();
     for (const z of game.zombies) map.set(z.id, z);
     for (const [id, x, z, yaw, atk, y, bs, hid, tu, tw, ty, ryw, ts, tk] of m.z) {
@@ -2606,15 +2687,15 @@ function setupNetworkHandlers(net) {
     else { game.throwGrenade(o, v, false, m.from); if (m.tr != null) { const t = game.rideById(m.tr | 0); if (t?.walkFrame) game.grenadesLive[game.grenadesLive.length - 1].tram = t; } } // lancée de l'intérieur d'une rame (ou du train)
   });
   // Fin de partie
-  net.on('finale_req', () => { if (game.isHost && !game.finale && !game.finaleDone && game.finaleReady()) game.startFinale(); }); // l'hôte revalide : manche et quartiers ouverts
-  net.onHost('finale_start', () => { game.finale = { remote: true }; game.finaleIntro(); });
-  net.onHost('finale_win', () => game.winFinale());
-  net.onHost('finale_info', (m) => game.finaleInfo(m));
-  net.onHost('dawn', (m) => game.dawnRun(m.k || 0)); // Acte V : l'Aube se lève (k : secondes déjà écoulées chez un joueur qui arrive en cours)
-  net.onHost('heli_escape', (m) => game.heliRun(m.k || 0));
-  net.onHost('finale_say', (m) => hud.announce(m.title, game.keyed ? game.keyed(m.sub) : m.sub, m.ms));
-  net.onHost('boss_fx', (m) => game.bossEvent(m.name, m));
-  net.onHost('mini_info', (m) => { game.miniBar = { hp: m.hp, max: m.max, phase: 1, inv: false, name: m.name || 'MAÎTRE TANNEUR', thresholds: [] }; game.miniBarT = 1.5; });
+  net.on('finale_req', () => { if (!world.isCircuitTest && game.isHost && !game.finale && !game.finaleDone && game.finaleReady()) game.startFinale(); }); // l'hôte revalide : manche et quartiers ouverts
+  net.onHost('finale_start', () => { if (world.isCircuitTest) return; game.finale = { remote: true }; game.finaleIntro(); });
+  net.onHost('finale_win', () => { if (!world.isCircuitTest) game.winFinale(); });
+  net.onHost('finale_info', (m) => { if (!world.isCircuitTest) game.finaleInfo(m); });
+  net.onHost('dawn', (m) => { if (!world.isCircuitTest) game.dawnRun(m.k || 0); }); // Acte V : l'Aube se lève (k : secondes déjà écoulées chez un joueur qui arrive en cours)
+  net.onHost('heli_escape', (m) => { if (!world.isCircuitTest) game.heliRun(m.k || 0); });
+  net.onHost('finale_say', (m) => { if (!world.isCircuitTest) hud.announce(m.title, game.keyed ? game.keyed(m.sub) : m.sub, m.ms); });
+  net.onHost('boss_fx', (m) => { if (!world.isCircuitTest) game.bossEvent(m.name, m); });
+  net.onHost('mini_info', (m) => { if (world.isCircuitTest) return; game.miniBar = { hp: m.hp, max: m.max, phase: 1, inv: false, name: m.name || 'MAÎTRE TANNEUR', thresholds: [] }; game.miniBarT = 1.5; });
 
   // Boîte mystère : l'hôte compte les tirages et décide des déplacements
   net.on('box_req', (m) => { if (game.isHost && !game.hostBoxRoll(m.from, m.owned || [])) net.send({ t: 'box_deny' }, m.from); });
@@ -2676,6 +2757,7 @@ function setupNetworkHandlers(net) {
 
   // Manches
   net.onHost('round_start', (m) => {
+    if (world.isCircuitTest) return;
     game.introForceDone?.();
     game.round = m.r;
     game.toSpawn = m.toSpawn;
@@ -2688,6 +2770,7 @@ function setupNetworkHandlers(net) {
     game.player.grenades = Math.min(CONFIG.grenade.max, game.player.grenades + CONFIG.grenade.perRound);
   });
   net.onHost('round_end', () => {
+    if (world.isCircuitTest) return;
     sfx.roundEnd();
     hud.announce('MANCHE TERMINÉE', 'La prochaine arrive…', 4000);
   });
@@ -2715,6 +2798,14 @@ function setupNetworkHandlers(net) {
 
   // Synchronisation globale (pour le nouveau client qui rejoint)
   net.onHost('sync', (m) => {
+    if (m.map && m.map !== CONFIG.map && MAPS[m.map]) {
+      try { localStorage.setItem('zombie_map', m.map); } catch {}
+      const u = new URL(location.href);
+      u.searchParams.set('map', m.map);
+      if (game.roomCode) u.searchParams.set('join', game.roomCode);
+      location.href = u.toString();
+      return;
+    }
     // même version, mêmes portes (identifiants et prix) que l'hôte : sinon la partie est incohérente, on quitte
     if ((m.v && m.v !== GAME_V) || (m.dh && m.dh !== doorsHash())) {
       game.exitToMenu(
@@ -2757,7 +2848,7 @@ function setupNetworkHandlers(net) {
     for (const z of game.zombies) z.dispose();
     game.zombies = [];
 
-    for (const zd of m.zombies) {
+    for (const zd of world.isCircuitTest ? [] : m.zombies) {
       let spawn;
       if (zd.st === 'window' && world.windowSpawns && zd.wi >= 0) {
         spawn = world.windowSpawns[zd.wi];
@@ -2785,9 +2876,9 @@ function setupNetworkHandlers(net) {
     if (m?.sp) game.applySpawnPoint(m.sp, game.mySlot || 1);
     game.reset(false);
     hud.showOverlay(
-      'PARTIE LANCÉE !',
-      "L'hôte a lancé le combat.<br><b style='color:#ffd24a;'>Cliquez sur le bouton pour entrer en jeu !</b>",
-      'COMBATTRE'
+      world.isCircuitTest ? 'CIRCUIT LANCÉ !' : 'PARTIE LANCÉE !',
+      world.isCircuitTest ? "L'hôte a ouvert le circuit.<br><b style='color:#ffd24a;'>Cliquez pour explorer librement !</b>" : "L'hôte a lancé le combat.<br><b style='color:#ffd24a;'>Cliquez sur le bouton pour entrer en jeu !</b>",
+      world.isCircuitTest ? 'EXPLORER' : 'COMBATTRE'
     );
   });
 
@@ -2796,8 +2887,8 @@ function setupNetworkHandlers(net) {
     if (m?.sp) game.applySpawnPoint(m.sp, game.mySlot || 1);
     game.reset(true);
     hud.showOverlay(
-      'NOUVELLE PARTIE',
-      "L'hôte a relancé la partie.<br><b style='color:#ffd24a;'>Cliquez pour continuer !</b>",
+      world.isCircuitTest ? 'CIRCUIT RÉINITIALISÉ' : 'NOUVELLE PARTIE',
+      world.isCircuitTest ? "L'hôte a réinitialisé le circuit.<br><b style='color:#ffd24a;'>Cliquez pour continuer !</b>" : "L'hôte a relancé la partie.<br><b style='color:#ffd24a;'>Cliquez pour continuer !</b>",
       'REPRENDRE'
     );
   });
@@ -2915,6 +3006,7 @@ hud.el.btnSolo.addEventListener('click', (e) => {
   game.isHost = true;
   game.isClient = false;
   game.started = true;
+  game.syncCircuitButtons?.();
   hud.setRoomBadge(null);
   hud.hideOverlay();
   game.reset(true);
@@ -2943,6 +3035,7 @@ async function hostRoom(requestedCode = null) {
       game.isClient = false;
       game.isMultiplayer = true;
       game.roomCode = m.code;
+      game.syncCircuitButtons?.();
 
       hud.setRoomBadge(m.code);
       hud.el.lobbyBox.classList.remove('hidden');
@@ -2995,6 +3088,17 @@ async function joinRoom(rawCode, retries = 0) {
     });
 
     net.on('joined', (m) => {
+      if (m.map && m.map !== CONFIG.map && MAPS[m.map]) {
+        try { localStorage.setItem('zombie_map', m.map); } catch {}
+        net.close();
+        if (game.net === net) game.net = null;
+        const u = new URL(location.href);
+        u.searchParams.set('map', m.map);
+        u.searchParams.set('join', m.code);
+        u.searchParams.delete('host');
+        location.href = u.toString();
+        return;
+      }
       net.id = m.id;
       game.mySlot = m.slot || 0;
       game.player.setCharacter(charOf(game.mySlot));
@@ -3003,6 +3107,7 @@ async function joinRoom(rawCode, retries = 0) {
       game.isClient = true;
       game.isMultiplayer = true;
       game.roomCode = m.code;
+      game.syncCircuitButtons?.();
 
       // Vide les zombies locaux
       for (const z of game.zombies) z.dispose();
@@ -3299,12 +3404,14 @@ function precompileShaders() {
   const temp = [];
   const add = (o) => { scene.add(o); temp.push(o); };
   const sp = { type: 'ground', pos: world.startPos.clone() };
-  const zs = [new Zombie(scene, sp, 100, 1, () => {}), new Zombie(scene, sp, 100, 1, () => {}, null, { crawler: true }), new Zombie(scene, sp, 100, 1, () => {}, null, { boss: true })];
-  add(makeGrenadeModel({ withPin: true, withLed: true }));
-  add(makeTeddy());
-  const disp = makeDisplay(); add(disp.root); disp.showPap('rifle');
-  for (const k of ['armored', 'bloat']) zs.push(new Zombie(scene, sp, 100, 1, () => {}, null, { kind: k }));
-  zs.push(new Boss(scene, sp, 100, () => {}, null, {}));
+  const zs = world.isCircuitTest ? [] : [new Zombie(scene, sp, 100, 1, () => {}), new Zombie(scene, sp, 100, 1, () => {}, null, { crawler: true }), new Zombie(scene, sp, 100, 1, () => {}, null, { boss: true })];
+  if (!world.isCircuitTest) {
+    add(makeGrenadeModel({ withPin: true, withLed: true }));
+    add(makeTeddy());
+    const disp = makeDisplay(); add(disp.root); disp.showPap('rifle');
+    for (const k of ['armored', 'bloat']) zs.push(new Zombie(scene, sp, 100, 1, () => {}, null, { kind: k }));
+    zs.push(new Boss(scene, sp, 100, () => {}, null, {}));
+  }
   add(new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), wreckMaterial())); // épave de moto (matériau noir partagé)
   for (const ch of [CHARACTERS[0], CHARACTERS[1]]) { const av = new Avatar(ch); av.flash.visible = true; add(av.root); }
   add(new THREE.Mesh(HALO_GEO, new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })));
@@ -3323,7 +3430,7 @@ function precompileShaders() {
     if (o.frustumCulled) { culled.push(o); o.frustumCulled = false; }
   });
   gfx.compile(); // (dans la cible de la qualité Haute si besoin : un seul jeu de variantes de shaders)
-  for (const t of zombieTextures()) renderer.initTexture(t);
+  if (!world.isCircuitTest) for (const t of zombieTextures()) renderer.initTexture(t);
   // vrai rendu (avec les ombres), à l'écran derrière le menu : envoie textures et géométries à la carte
   // graphique et force le pilote à finir la compilation, sinon c'est le premier affichage en jeu qui saccade.
   // (pas dans une cible hors écran : three.js y utilise d'autres variantes de shaders, sans tone mapping)
@@ -3338,14 +3445,14 @@ function precompileShaders() {
   for (const o of temp) scene.remove(o);
   tagTex.dispose();
 }
-await Promise.all([preloadZombieModel(), preloadCharacterModels(CHARACTERS)]);
+await Promise.all([...(world.isCircuitTest ? [] : [preloadZombieModel()]), preloadCharacterModels(CHARACTERS)]);
 precompileShaders();
 game.renderCharacterPortraits?.();
 
 game.reset(true);
 hud.showMenu(
-  'ZOMBIE SURVIVAL',
-  `${world.mapName}<br>Survivez seul ou en coopération.`
+  world.isCircuitTest ? 'STRASBOURG RING' : 'ZOMBIE SURVIVAL',
+  world.isCircuitTest ? `${world.mapName}<br>Circuit d’essai en libre circulation, sans zombies.` : `${world.mapName}<br>Survivez seul ou en coopération.`
 );
 
 // Mode debug : ?debug&x=0&z=0&yaw=0&pitch=0, ou reconnexion auto salon : ?host=ABCD / ?join=ABCD
@@ -3381,7 +3488,7 @@ if (q.has('debug')) {
 
   const adv = (z, t) => { for (let k = 0; k < Math.round(t / 0.05); k++) z.update(0.05, [pl], game.zombies, world); };
   const fwd = (d, side = 0) => ({ x: pl.pos.x - Math.sin(pl.yaw) * d + Math.cos(pl.yaw) * side, z: pl.pos.z - Math.cos(pl.yaw) * d - Math.sin(pl.yaw) * side });
-  if (q.has('zw') && world.windowSpawns?.length) {
+  if (!world.isCircuitTest && q.has('zw') && world.windowSpawns?.length) {
     const wins = [...world.windowSpawns].sort((a, b) => Math.hypot(a.outside.x - pl.pos.x, a.outside.z - pl.pos.z) - Math.hypot(b.outside.x - pl.pos.x, b.outside.z - pl.pos.z));
     const w = wins[parseInt(q.get('wi') || '0')];
     pl.pos.x = w.outside.x + w.nx * 4.5; pl.pos.z = w.outside.z + w.nz * 4.5;
@@ -3390,13 +3497,13 @@ if (q.has('debug')) {
     game.zombies.push(z);
     adv(z, parseFloat(q.get('zw')));
   }
-  if (q.has('zg')) {
+  if (!world.isCircuitTest && q.has('zg')) {
     const f = fwd(4);
     const z = new Zombie(scene, { type: 'ground', pos: new THREE.Vector3(f.x, 0, f.z) }, 100, 2, () => {});
     game.zombies.push(z);
     adv(z, parseFloat(q.get('zg')));
   }
-  if (q.has('zn')) {
+  if (!world.isCircuitTest && q.has('zn')) {
     const n = parseInt(q.get('zn'));
     for (let i = 0; i < n; i++) {
       const f = fwd(3 + i * 1.6, (i % 2 ? 1 : -1) * (0.8 + i * 0.3));

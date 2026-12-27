@@ -425,11 +425,11 @@ export class Player {
       if (!this.game.playing || e.repeat) return;
       if (this.game.debugMenu?.open || this.game.modMenu?.open) return; // menu debug / mods : les touches lui sont réservées
       const B = this.game.binds;
-      if (B.is('reload', e) && !this.locked && !this.driving) this.reload();
+      if (B.is('reload', e) && !this.world.isCircuitTest && !this.locked && !this.driving) this.reload();
       if (B.is('interact', e)) this.game.interact();
       if (B.is('torch', e)) this.setTorch(!this.torchOn);
-      if (B.is('nvg', e)) this.toggleNvg();
-      if (B.is('grenade', e)) this.throwGrenade();
+      if (B.is('nvg', e) && !this.world.isCircuitTest) this.toggleNvg();
+      if (B.is('grenade', e) && !this.world.isCircuitTest) this.throwGrenade();
       if (this.vehicle) { // voiture, moto, rame : bascule troisième / première personne, boîte auto/manuelle, rapports +/-, gong et portes
         if (B.is('vehicleView', e)) this.game.toggleVehicleView?.();
         else if (B.is('gearMode', e)) this.game.toggleGearboxMode?.();
@@ -441,12 +441,12 @@ export class Player {
       }
       else if (this.onTram?.v.isTram && B.is('tramGong', e)) this.game.tramGong?.(); // debout dans la rame : gong et portes aussi (pas dans le train : v0.80.0)
       else if (this.onTram?.v.isTram && B.is('tramDoors', e)) this.game.tramDoors?.();
-      else if (B.is('knife', e)) this.melee(this.game.time); // à pied : couteau
-      else if (B.is('deploy', e)) this.game.deployKey?.(); // barricade de fortune : acheter / poser (barricades.js)
+      else if (B.is('knife', e) && !this.world.isCircuitTest) this.melee(this.game.time); // à pied : couteau
+      else if (B.is('deploy', e) && !this.world.isCircuitTest) this.game.deployKey?.(); // barricade de fortune : acheter / poser (barricades.js)
       if (!this.vehicle && B.is('thirdPerson', e)) this.game.toggleThirdPerson?.();
       if (!this.vehicle && (B.matches('crouch', e) || e.code === 'ControlRight')) this._crouchDownAt = performance.now();
       if (B.isBound(e)) e.preventDefault(); // Espace (défilement), Tab, flèches : le navigateur ne doit pas réagir à une touche du jeu
-      if (this.locked) return; // arme dans le Pack-a-Punch
+      if (this.locked || this.world.isCircuitTest) return; // arme dans le Pack-a-Punch, ou circuit sans armes
       if (B.is('weapon1', e)) this.switchWeapon(0);
       if (B.is('weapon2', e)) this.switchWeapon(1);
       if (B.is('weapon3', e)) this.switchWeapon(2);
@@ -468,16 +468,16 @@ export class Player {
       }
     });
     window.addEventListener('wheel', (e) => {
-      if (!this.game.playing || this.locked || this.game.chat?.open) return; // pendant la saisie, la molette fait défiler le chat
+      if (!this.game.playing || this.locked || this.world.isCircuitTest || this.game.chat?.open) return; // pendant la saisie, la molette fait défiler le chat
       if (e.deltaY > 0) this.nextWeapon();
       else if (e.deltaY < 0) this.prevWeapon();
     });
 
     document.addEventListener('mousedown', (e) => {
       if (!this.game.playing || this.game.debugMenu?.open || this.game.modMenu?.open || this.game.chat?.open) return;
-      if (e.button === 0) this.mouseDown = true;
-      if (e.button === 1) { e.preventDefault(); this.fireGL(this.game.time); } // clic molette : lance-grenades sous canon (niveau III des fusils d'assaut)
-      if (e.button === 2) this.aiming = true;
+      if (e.button === 0 && !this.world.isCircuitTest) this.mouseDown = true;
+      if (e.button === 1 && !this.world.isCircuitTest) { e.preventDefault(); this.fireGL(this.game.time); } // clic molette : lance-grenades sous canon (niveau III des fusils d'assaut)
+      if (e.button === 2 && !this.world.isCircuitTest) this.aiming = true;
     });
     document.addEventListener('mouseup', (e) => {
       if (e.button === 0) this.mouseDown = false;
@@ -706,7 +706,7 @@ export class Player {
 
     // ---- visée (ADS), zoom optique & vision nocturne ----
     this.nvgK += ((this.nvgOn ? 1 : 0) - this.nvgK) * Math.min(1, dt * 10);
-    const canAim = this.aiming && !this.downed && !this.dead && !this.driving && !this.locked && !w.reloading && (!veh || !this.ride.external);
+    const canAim = this.aiming && !this.world.isCircuitTest && !this.downed && !this.dead && !this.driving && !this.locked && !w.reloading && (!veh || !this.ride.external);
     this.aim += ((canAim ? 1 : 0) - this.aim) * Math.min(1, dt * (cfg.fullScope ? 10 : 14));
     const base = this.game.settings.fov;
     const zMult = cfg.zoomMult || 1.25;
@@ -721,7 +721,7 @@ export class Player {
     // Lunettes tubulaires (ACOG, ×4, Sniper, Balistique ×8) : on cache le modèle 3D dès qu'on regarde dans l'oculaire
     // (jamais le groupe entier : il porte la lumière de tir, et masquer une lumière recompile tous les shaders)
     const inFullScope = !!(cfg.fullScope && this.aim > 0.65 && !this.locked && !this.driving && !this.ride.external);
-    const showVm = !this.locked && !inFullScope && !this.driving && !this.ride.external;
+    const showVm = !this.world.isCircuitTest && !this.locked && !inFullScope && !this.driving && !this.ride.external;
     this.vms[w.id].visible = showVm; // vue externe : c'est le personnage qui tient l'arme
     // Mise à jour du viseur optique HUD (point rouge, holo, ACOG, ×4, sniper, balistique ×8)
     let rangeMeters = null;
@@ -749,7 +749,7 @@ export class Player {
       swayY,
       range: rangeMeters,
       thirdPerson: !veh && this.ride.external,
-      active: !this.driving && !this.downed && !this.dead && !(veh && this.ride.external),
+      active: !this.world.isCircuitTest && !this.driving && !this.downed && !this.dead && !(veh && this.ride.external),
     });
     const pk = papPulse(w.pap | 0, now); // niveau III : le reflet pulse
     if (pk !== 1 && this.tintMats) for (const m of this.tintMats) m.emissiveIntensity = PAP_INTENSITY * pk;
@@ -757,8 +757,8 @@ export class Player {
     if (bolts) { const show = w.ammo > 0 && (!w.reloading || w.reloadT > cfg.reloadTime * 0.6); for (const b of bolts) b.visible = show; } // le carreau n'est là que si l'arme est chargée
 
     // ---- tir & rechargement ----
-    if (this.downed || this.dead) {
-      // Aucun tir quand le joueur est à terre
+    if (this.downed || this.dead || this.world.isCircuitTest) {
+      // Aucun tir quand le joueur est à terre ou sur le circuit d'essai
     } else if (w.reloading) {
       w.reloadT += dt;
       if (w.reloadT >= cfg.reloadTime) {
@@ -952,7 +952,7 @@ export class Player {
   // Lance un coup de couteau (touche V, ou clic gauche chargeur ET réserve vides). Renvoie false si impossible (recharge du coup, à terre…).
   melee(now) {
     const K = CONFIG.knife;
-    if (this.downed || this.dead || this.vehicle || this.locked || this.vault || this.meleeT >= 0 || now < this.nextMelee || !this.game.started) return false;
+    if (this.world.isCircuitTest || this.downed || this.dead || this.vehicle || this.locked || this.vault || this.meleeT >= 0 || now < this.nextMelee || !this.game.started) return false;
     this.nextMelee = now + K.cooldown;
     this.meleeT = 0; this.meleeHit = false;
     this.mc = (this.mc + 1) & 255;
@@ -975,6 +975,7 @@ export class Player {
 
   updateMelee(dt, now) {
     const K = CONFIG.knife;
+    if (this.world.isCircuitTest) { this.meleeT = -1; this.lunge = null; return; }
     if (this.meleeT < 0) return;
     if (this.downed || this.dead || this.vehicle) { this.meleeT = -1; this.lunge = null; return; }
     this.meleeT += dt;
@@ -1179,7 +1180,7 @@ export class Player {
   // Lance-grenades sous canon (clic molette) : un obus de 40 mm, comme celui du M79 ordinaire (niveau 0), cooldown s entre deux coups
   fireGL(now) {
     const w = this.curW, cfg = this.curCfg;
-    if (!cfg.gl || w.gl <= 0 || now < (this.nextGL || 0) || this.locked || this.vault || this.downed || this.dead || this.driving) return false;
+    if (this.world.isCircuitTest || !cfg.gl || w.gl <= 0 || now < (this.nextGL || 0) || this.locked || this.vault || this.downed || this.dead || this.driving) return false;
     w.gl--;
     this.nextGL = now + cfg.gl.cooldown;
     this.kick = 1; this.recoil += 0.04;
@@ -1193,6 +1194,7 @@ export class Player {
   reload() {
     const cfg = this.curCfg;
     const w = this.curW;
+    if (this.world.isCircuitTest) return;
     if (w.ammo <= 0 && w.reserve <= 0 && !w.gl) { this.autoSwitchAmmoWeapon(); return; }
     if (w.reloading || w.ammo >= cfg.magSize || w.reserve <= 0) return;
     this.game.perkFx?.onReload(w, cfg); // Cerise-foudre (munitions restantes avant le rechargement)
@@ -1202,7 +1204,7 @@ export class Player {
   }
 
   throwGrenade() {
-    if (this.downed || this.dead || this.grenades <= 0 || this.driving) return;
+    if (this.world.isCircuitTest || this.downed || this.dead || this.grenades <= 0 || this.driving) return;
     this.grenades--;
     this.fpHands?.onThrowGrenade();
     this.game.sfx.grenadePin?.();
@@ -1234,7 +1236,7 @@ export class Player {
   }
   onLand(air, drop) {
     const F = CONFIG.phd;
-    if (!this.perks.phdflopper || this.vehicle || this.downed || this.dead || this.flopCd > 0 || air < F.minAir) return;
+    if (this.world.isCircuitTest || !this.perks.phdflopper || this.vehicle || this.downed || this.dead || this.flopCd > 0 || air < F.minAir) return;
     if (!this.jumpSprint && drop < F.fallHeight) return;
     this.flopCd = F.cooldown;
     this.game.flop(this.pos);
@@ -1243,7 +1245,7 @@ export class Player {
   // -------------------------------------------------------------- Dégâts
   // src : origine des dégâts ('blast' explosion, 'crash' choc de moto ; absent = coup de zombie, Bourreau…)
   hurt(amount, src = null) {
-    if (this.godMode || this.downed || this.dead || this.game.xfRide?.safe) return; // (not during a tram transfer ride : v0.83.0, riders stand in the car, safe)
+    if (this.world.isCircuitTest || this.godMode || this.downed || this.dead || this.game.xfRide?.safe) return; // free-roam circuit: vehicle damage stays active, player damage is disabled
     if (this.perks.phdflopper && (src === 'blast' || src === 'crash')) return; // PHD Flopper : immunité aux explosions et aux chocs
     if (this.game.perkFx) { amount = this.game.perkFx.filterDamage(amount); if (amount <= 0) return; } // Bastion, Ultime Volonté
     if (!src) this.game.perkFx?.onStruck(); // Veuve noire : coup de zombie

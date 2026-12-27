@@ -20,9 +20,37 @@ export const MAPS = {
     badge: 'GRANDE MAP',
     desc: '27 quartiers, tramway, TGV, cathédrale & boss final',
   },
+  circuit: {
+    id: 'circuit',
+    name: 'Strasbourg Ring — Circuit d’essai',
+    short: 'Strasbourg Ring',
+    badge: 'CIRCUIT VÉHICULES',
+    desc: 'Piste, paddock, drift et vibreurs en libre circulation, sans zombies',
+    mode: 'freeRoam',
+  },
 };
 
-export const CURRENT_MAP = 'strasbourg';
+function resolveCurrentMap() {
+  if (typeof window === 'undefined') return 'strasbourg';
+  const requested = new URLSearchParams(window.location.search).get('map');
+  if (MAPS[requested]) return requested;
+  try {
+    const saved = localStorage.getItem('zombie_map');
+    if (MAPS[saved]) return saved;
+  } catch {}
+  return 'strasbourg';
+}
+
+export const CURRENT_MAP = resolveCurrentMap();
+
+export function setMap(mapName) {
+  if (!MAPS[mapName] || typeof window === 'undefined') return;
+  try { localStorage.setItem('zombie_map', mapName); } catch {}
+  const url = new URL(window.location.href);
+  if (mapName === 'strasbourg') url.searchParams.delete('map');
+  else url.searchParams.set('map', mapName);
+  window.location.href = url.toString();
+}
 
 export const STRASBOURG_SECTOR = {
   maxDist: 95,        // rayon d'une zone d'origine (m, en distance de marche) ; les zones `outer` n'ont pas de limite

@@ -35,6 +35,9 @@ export class Vehicle {
     this.station = spawn.station ?? -1; // station de vélos d'attache (-1 : une moto de parking)
     this.group = this.model.group;
     this.group.rotation.order = 'YXZ';
+    // The free-roam paddock has many parked vehicles: keep their PBR materials and contact
+    // shadows, but do not submit every parked mesh to the dynamic shadow pass.
+    if (game.world?.isCircuitTest) this.group.traverse((o) => { if (o.isMesh) o.castShadow = false; });
     scene.add(this.group);
     this.pos = new THREE.Vector3();
     this.seats = Array(this.def.seats).fill(null); // id réseau du joueur assis (0 en solo), null = libre
@@ -155,6 +158,11 @@ export class Vehicle {
       this.speed = 0; this.dyaw = 0; this.throttle = 0;
       this.wreckT -= dt;
       if (this.wreckT <= 0) {
+        if (g.world?.isCircuitTest && !g.isClient) {
+          g.respawnVehicle(this);
+          if (g.isMultiplayer) g.net?.send({ t: 'v_respawn', id: this.id });
+          return;
+        }
         this.state = 'gone'; this.group.visible = false; return;
       }
     } else if (local) this.drive(dt);
@@ -930,7 +938,7 @@ export function installVehicles(game, { world, hud, sfx, scene }) {
       v.state = 'wreck'; v.wreckT = v.def.wreckTime ?? R().damage.wreckTime; v.hp = 0; v.speed = 0; v.hpDirty = false;
       v.respawnRound = this.round + (v.def.respawnRounds ?? R().damage.respawnRounds);
       v.setWreckLook(true);
-      if (mine) { this.ejectFromVehicle(v, 2); hud.announce('VÉLO CASSÉ', 'Il revient à sa station à la manche suivante', 2600); }
+      if (mine) { this.ejectFromVehicle(v, 2); hud.announce('VÉLO CASSÉ', world.isCircuitTest ? 'Retour automatique au paddock' : 'Il revient à sa station à la manche suivante', 2600); }
       v.seats.fill(null);
       sfx.crash?.(0.5);
       this.refreshRiders();
@@ -1003,7 +1011,7 @@ export function installVehicles(game, { world, hud, sfx, scene }) {
     },
     respawnVehicle(v) {
       v.reset();
-      if (!v.isTram) v.fuel = v.def.tank * R().fuel.respawn; // 40 % à la réapparition
+      if (!v.isTram) v.fuel = world.isCircuitTest ? v.def.tank : v.def.tank * R().fuel.respawn; // full tank on the free-roam circuit
       if (this.player.vehicle?.v === v) this.player.vehicle = null;
       if (this.player.onTram?.v === v) this.tramWalkOff?.(); // la rame retourne au dépôt : on n'y est plus
       this.refreshRiders();
@@ -1270,12 +1278,13 @@ export function installVehicles(game, { world, hud, sfx, scene }) {
     serviceOf(v) {
       const missing = Math.max(0, v.maxHp - v.hp), liters = v.hasTank ? Math.max(0, v.def.tank - v.fuel) : 0;
       const rawCost = Math.ceil(missing * R().damage.repairPrice + liters * R().fuel.pricePerL - 1e-6);
-      return { missing, liters, cost: rawCost, needed: rawCost > 0 };
+      return { missing, liters, cost: world.isCircuitTest ? 0 : rawCost, needed: rawCost > 0 };
     },
     pumpPrompt(np) {
       if (!np.v) return 'Borne du stand : aucun véhicule à portée (8 m)';
       const sv = this.serviceOf(np.v), name = np.v.def.name;
       if (!sv.needed) return `${name} : plein fait, en parfait état`;
+      if (world.isCircuitTest) return `${game.binds.tag('interact')} Plein + réparation ${name} : GRATUIT (essence ${Math.round(np.v.fuelFrac * 100)} % · PV ${Math.round(np.v.hpFrac * 100)} %)`;
       return `${game.binds.tag('interact')} Plein + réparation ${name} : ${sv.cost} pts (essence ${Math.round(np.v.fuelFrac * 100)} % · PV ${Math.round(np.v.hpFrac * 100)} %)`;
     },
     usePump(np) {
@@ -1286,7 +1295,7 @@ export function installVehicles(game, { world, hud, sfx, scene }) {
       if (this.points < sv.cost) { sfx.deny(); return; }
       this.points -= sv.cost; // le client paie d'abord (comme les portes) : l'hôte rembourse s'il refuse
       sfx.buy();
-      hud.announce(v.def.name, `Plein + réparation : −${sv.cost} pts`, 2200);
+      hud.announce(v.def.name, world.isCircuitTest ? 'Plein + réparation : GRATUIT' : `Plein + réparation : −${sv.cost} pts`, 2200);
       if (this.isClient) this.net?.send({ t: 'v_service', id: v.id, paid: sv.cost });
       else this.hostService(v.id, null, sv.cost);
     },

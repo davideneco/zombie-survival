@@ -2,6 +2,12 @@
 
 Chaque changement est poussé sur `main` (déploiement Render) avec un nouveau numéro de version et sa description ici.
 
+## v0.129.0 (2026-12-27)
+- Ajout de Strasbourg Ring, un circuit d’essai en libre circulation avec paddock, piste, skidpad, vibreurs et 17 véhicules.
+- Conduite solo ou multijoueur avec la physique actuelle, réparation et plein gratuits, et retour automatique des épaves.
+- Aucun zombie, aucune arme et aucun timer de course sur ce circuit ; la map Strasbourg survival est conservée.
+- Vérifié : build Vite, audit circuit avec captures, conduite headless, réparation/épave, multijoueur et injections réseau zombie, démarrage d’une manche Strasbourg / Non vérifié : test manuel prolongé sur navigateur graphique et équilibrage complet de tous les véhicules.
+
 ## v0.128.0 (2026-12-26)
 - **Mode Noclip (vol libre)** : permet de traverser murs, plafonds et sols pour explorer librement la carte (réservé au solo et à l'hôte).
 - **Activation** : raccourci rapide **`F8`** en jeu ou bouton **`NOCLIP / VOL LIBRE (F8)`** dans le Menu Mods (**`F9`** → onglet `JOUEUR`), avec indicateur **`NOCLIP: ON/OFF`** dans l'en-tête.

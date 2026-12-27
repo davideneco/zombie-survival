@@ -135,6 +135,24 @@
     #announce small { display: block; font-size: 22px; color: #ddd; letter-spacing: 3px; }
     #announce.show { opacity: 1; }
 
+    /* Free-roam vehicle circuit: keep driving HUD, hide survival HUD. */
+    .circuit-mode #round, .circuit-mode #points, .circuit-mode #stats,
+    .circuit-mode #weapon, .circuit-mode #inv, .circuit-mode #ammo,
+    .circuit-mode #healthbar, .circuit-mode #nades, .circuit-mode #perks,
+    .circuit-mode #powerupBar, .circuit-mode #crosshair, .circuit-mode #hitmarker,
+    .circuit-mode #opticOverlay, .circuit-mode #gunsmithHint, .circuit-mode #nvgBadge,
+    .circuit-mode #btnModMenu, .circuit-mode #spawnPicks, .circuit-mode #startArea { display: none !important; }
+    #circuitHelp {
+      position: absolute; left: 18px; bottom: 18px; max-width: 340px; padding: 10px 13px;
+      display: flex; flex-direction: column; gap: 3px; pointer-events: none;
+      color: #e5edf5; background: rgba(5, 12, 18, 0.78); border: 1px solid rgba(255, 176, 74, 0.42);
+      border-radius: 7px; font: 12px/1.35 Arial, sans-serif; text-shadow: 0 1px 3px #000;
+    }
+    #circuitHelp b { color: #ffd24a; font-size: 15px; letter-spacing: 1.4px; }
+    #circuitHelp span { color: #b9c9d8; }
+    #circuitHelp small { color: #8fa9bb; font-size: 11px; }
+    #circuitHelp em { color: #ffcf78; font-style: normal; margin-top: 3px; }
+
     /* ---------- Overlay (menu / pause / game over) ---------- */
     #overlay {
       position: fixed;
@@ -2354,6 +2372,7 @@
         <button class="btn" id="btnPauseMusic" style="border-color:rgba(74,255,210,0.42); color:#67f5d5;">♫ MUSIQUE…</button>
       </div>
       <button class="btn btn-sub btn-wide" id="btnModMenu" style="border-color:rgba(255,210,74,0.55);color:#ffd24a;background:rgba(120,53,15,0.35);">🛠 MENU MODS &amp; TRICHE [F9]</button>
+      <button class="btn btn-sub btn-wide" id="btnPauseMap" style="border-color:rgba(255,106,42,0.65);color:#ff9e6a;">🏁 ALLER SUR : STRASBOURG RING</button>
       <button class="btn btn-sub btn-wide" id="btnQuit">✕ QUITTER VERS L'ACCUEIL</button>
       <div class="menu-hint">Touche [N] : changer de morceau en jeu</div>
     </div>
@@ -2451,6 +2470,8 @@
             <button type="button" class="spawn-pick" data-spawn="gare"><b>🚉 Gare Centrale</b><small>Départ direct quai 1</small></button>
             <button type="button" class="spawn-pick" data-spawn="island"><b>⛪ Grande Île</b><small>Place aléatoire en ville</small></button>
           </div>
+
+          <button class="btn btn-sub" id="btnSelectMap" style="width:100%;border-color:rgba(255,106,42,0.65);color:#ff9e6a;">🏁 CARTE : STRASBOURG RING — ESSAIS VÉHICULES (CHANGER)</button>
 
           <button class="btn btn-main" id="btnSolo">▶ LANCER EN SOLO</button>
 

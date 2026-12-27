@@ -1,6 +1,6 @@
 # Zombie Survival — fiche de référence
 
-Version du jeu : **v0.125.0** (package 0.125.0). Générée automatiquement par `node tools/make-docs.mjs` à partir de `src/config.js` et du jeu.
+Version du jeu : **v0.129.0** (package 0.129.0). Générée automatiquement par `node tools/make-docs.mjs` à partir de `src/config.js` et du jeu.
 Carte annotée : [carte.png](carte.png). Armes de profil : [armes.png](armes.png). Les mêmes tableaux en tableur : dossier [csv/](csv/).
 
 Pour demander une modification, citez la ligne (ex. « Mitrailleuse RPK : chargeur 100 », « Mastodonte à 3000 pts », « porte P3 à 500 pts », « mettre la boîte mystère dans la zone Temple-Neuf »).
@@ -303,10 +303,10 @@ Prix d'une porte : le plus cher des deux prix de zone (colonne « Prix de la por
 | Quais |  | gare (aire séparée, tram) | 10568 | 750 | -1077 ; -346 | P57 | station, wall:m1911, wall:shotgun | 1 | COLT M1911, REMINGTON 870 |  |
 | Hall de la Gare |  | gare (aire séparée, tram) | 3315 | 750 | -1011 ; -306 | P57, P58 | station, wall:mp5, perk:quickrevive, box, nvg | 1 | MP5 | RÉANIMATION RAPIDE, BOÎTE MYSTÈRE, VISION NOCTURNE |
 | Place de la Gare |  | gare (aire séparée, tram) | 20818 | 1000 | -969 ; -289 | P58 | station, wall:famas, perk:staminup | 1 | FAMAS F1 | STAMIN-UP |
-| Quai des Bateliers |  | gare (aire séparée, tram) | 4205 |  | 932 ; 155 | P89, P90 | station, wall:mp5, wall:ak47, nvg | 1 | MP5, AK-47 | VISION NOCTURNE |
+| Quai des Bateliers |  | gare (aire séparée, tram) | 4204 |  | 932 ; 155 | P89, P90 | station, wall:mp5, wall:ak47, nvg | 1 | MP5, AK-47 | VISION NOCTURNE |
 | Saint-Guillaume |  | gare (aire séparée, tram) | 7800 |  | 1052 ; 168 |  | station, wall:scar, perk:doubletap | 1 | SCAR-H | DOUBLE TAP |
-| Place de Zurich |  | gare (aire séparée, tram) | 7514 |  | 927 ; 327 |  | station, wall:famas, wall:saiga | 1 | FAMAS F1, SAIGA-12 |  |
-| Manufacture des Tabacs |  | gare (aire séparée, tram) | 14740 |  | 1032 ; 336 |  | station, wall:mg42, perk:juggernog | 1 | MG42 | MASTODONTE |
+| Place de Zurich |  | gare (aire séparée, tram) | 7513 |  | 927 ; 327 |  | station, wall:famas, wall:saiga | 1 | FAMAS F1, SAIGA-12 |  |
+| Manufacture des Tabacs |  | gare (aire séparée, tram) | 14739 |  | 1032 ; 336 |  | station, wall:mg42, perk:juggernog | 1 | MG42 | MASTODONTE |
 
 ## Portes
 
